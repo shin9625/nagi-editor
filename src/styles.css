@@ -1,0 +1,2123 @@
+/* ==========================================================================
+   Nagi Editor — Apple HIG / macOS ネイティブ調 デザインシステム
+   テーマ:
+     midnight  (Apple Graphite Dark + Nagi Blue アクセント)
+     porcelain (Porcelain Light — 澄んだ紙のようなライトテーマ)
+     obsidian  (Obsidian — 漆黒 OLED ハイコントラスト)
+   ========================================================================== */
+
+:root,
+[data-theme="midnight"] {
+  color-scheme: dark;
+
+  /* マテリアル階層（ニュートラル・グラファイト） */
+  --bg-app: #141416;
+  --bg-chrome: #1b1b1e;
+  --bg-chrome-glass: rgba(29, 29, 33, 0.84);
+  --bg-panel: #18181b;
+  --bg-editor: #131315;
+  --bg-elevated: #242428;
+  --bg-elevated-2: #2d2d33;
+  --bg-hover: rgba(255, 255, 255, 0.065);
+  --bg-active: rgba(255, 255, 255, 0.11);
+  --bg-segment: rgba(255, 255, 255, 0.055);
+  --bg-segment-active: rgba(255, 255, 255, 0.13);
+
+  /* 繊細なヘアラインボーダー＆内光 */
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-subtle: rgba(255, 255, 255, 0.055);
+  --inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  /* タイポグラフィカラー */
+  --text-primary: #f2f2f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #6e6e78;
+
+  /* Nagi Blue（Apple macOS システムブルー調の静謐なアクセント） */
+  --accent: #5e9eff;
+  --accent-strong: #7bb0ff;
+  --accent-soft: rgba(94, 158, 255, 0.16);
+  --accent-border: rgba(94, 158, 255, 0.38);
+  --accent-fg: #ffffff;
+  --info: #64c8e8;
+  --success: #52d1a0;
+  --warning: #f0b866;
+  --danger: #ff6b7a;
+
+  /* 不可視文字（控えめで目に優しい） */
+  --inv-space: rgba(161, 161, 170, 0.28);
+  --inv-fullspace: rgba(94, 158, 255, 0.52);
+  --inv-eol: rgba(100, 200, 232, 0.42);
+
+  /* シンタックスハイライト（Xcode Dark 調の調和配色） */
+  --syn-keyword: #c792ea;
+  --syn-func: #7eb8ff;
+  --syn-string: #9cd69c;
+  --syn-type: #e9c47f;
+  --syn-number: #f2a879;
+  --syn-const: #89ddff;
+  --syn-operator: #7ccfd4;
+  --syn-comment: #6e6e7a;
+  --syn-ident: #ebebef;
+  --syn-heading: #7eb8ff;
+
+  --diff-ins-bg: rgba(82, 209, 160, 0.12);
+  --diff-del-bg: rgba(255, 107, 122, 0.13);
+
+  /* シャドウ（Apple 多層ソフトシャドウ） */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.32), 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Code", "BIZ UDGothic", "MeiryoKe_Console", "Consolas", monospace;
+}
+
+[data-theme="porcelain"] {
+  color-scheme: light;
+
+  --bg-app: #f5f5f7;
+  --bg-chrome: #f5f5f7;
+  --bg-chrome-glass: rgba(248, 248, 250, 0.86);
+  --bg-panel: #f2f2f5;
+  --bg-editor: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-elevated-2: #ececf0;
+  --bg-hover: rgba(0, 0, 0, 0.048);
+  --bg-active: rgba(0, 0, 0, 0.085);
+  --bg-segment: rgba(0, 0, 0, 0.045);
+  --bg-segment-active: #ffffff;
+
+  --border: rgba(0, 0, 0, 0.085);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --border-subtle: rgba(0, 0, 0, 0.05);
+  --inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  --text-primary: #1d1d1f;
+  --text-secondary: #636366;
+  --text-muted: #8e8e93;
+
+  --accent: #0071e3;
+  --accent-strong: #005bb5;
+  --accent-soft: rgba(0, 113, 227, 0.11);
+  --accent-border: rgba(0, 113, 227, 0.34);
+  --accent-fg: #ffffff;
+  --info: #0071e3;
+  --success: #1b8a5a;
+  --warning: #b86c00;
+  --danger: #d70015;
+
+  --inv-space: rgba(142, 142, 147, 0.38);
+  --inv-fullspace: rgba(0, 113, 227, 0.44);
+  --inv-eol: rgba(0, 113, 227, 0.38);
+
+  --syn-keyword: #8e24aa;
+  --syn-func: #0066cc;
+  --syn-string: #1d7a3c;
+  --syn-type: #9a5b00;
+  --syn-number: #c44d15;
+  --syn-const: #0e7c86;
+  --syn-operator: #0e7c86;
+  --syn-comment: #8e8e93;
+  --syn-ident: #1d1d1f;
+  --syn-heading: #005bb5;
+
+  --diff-ins-bg: rgba(27, 138, 90, 0.1);
+  --diff-del-bg: rgba(215, 0, 21, 0.09);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.11), 0 1px 3px rgba(0, 0, 0, 0.06), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.18), 0 4px 14px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.09);
+}
+
+[data-theme="obsidian"] {
+  color-scheme: dark;
+
+  --bg-app: #09090b;
+  --bg-chrome: #0f0f12;
+  --bg-chrome-glass: rgba(16, 16, 20, 0.88);
+  --bg-panel: #0c0c0f;
+  --bg-editor: #070709;
+  --bg-elevated: #17171c;
+  --bg-elevated-2: #202027;
+  --bg-hover: rgba(255, 255, 255, 0.075);
+  --bg-active: rgba(255, 255, 255, 0.13);
+  --bg-segment: rgba(255, 255, 255, 0.06);
+  --bg-segment-active: rgba(255, 255, 255, 0.15);
+
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.19);
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --inner-glow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  --text-primary: #fafafa;
+  --text-secondary: #b4b4be;
+  --text-muted: #767682;
+
+  --accent: #78b7ff;
+  --accent-strong: #94c7ff;
+  --accent-soft: rgba(120, 183, 255, 0.18);
+  --accent-border: rgba(120, 183, 255, 0.45);
+  --accent-fg: #09090b;
+  --info: #78d5f5;
+  --success: #64e0b0;
+  --warning: #f7c978;
+  --danger: #ff7a8a;
+
+  --inv-space: rgba(180, 180, 190, 0.32);
+  --inv-fullspace: rgba(120, 183, 255, 0.6);
+  --inv-eol: rgba(120, 213, 245, 0.5);
+
+  --syn-keyword: #d4a6ff;
+  --syn-func: #89bfff;
+  --syn-string: #9ce6a6;
+  --syn-type: #f7d58b;
+  --syn-number: #ffb585;
+  --syn-const: #8ce6ff;
+  --syn-operator: #82e0e6;
+  --syn-comment: #7a7a88;
+  --syn-ident: #fafafa;
+  --syn-heading: #89bfff;
+
+  --diff-ins-bg: rgba(100, 224, 176, 0.15);
+  --diff-del-bg: rgba(255, 122, 138, 0.17);
+}
+
+/* ==================== リセット & ベース ==================== */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.yz-ico {
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.yz-ico-brand {
+  color: var(--accent);
+}
+
+/* 極細 macOS 調スクロールバー */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ==================== 全体シェル ==================== */
+.yz-shell {
+  display: grid;
+  grid-template-rows: 42px 32px 1fr 24px;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-app);
+}
+
+/* 集中（フォーカス）モード */
+.yz-shell.focus-mode {
+  grid-template-rows: 0px 0px 1fr 24px;
+}
+
+.yz-shell.focus-mode .yz-toolbar,
+.yz-shell.focus-mode .yz-tabbar,
+.yz-shell.focus-mode .yz-sidebar,
+.yz-shell.focus-mode .yz-sidebar-resizer {
+  display: none !important;
+}
+
+.yz-focus-exit {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 60;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-chrome-glass);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  opacity: 0.45;
+  box-shadow: var(--shadow-sm);
+  transition: opacity 0.2s var(--ease-apple), color 0.15s, transform 0.12s;
+}
+
+.yz-focus-exit:hover {
+  opacity: 1;
+  color: var(--text-primary);
+}
+
+/* ==================== 統合トップヘッダー（Apple HIG 調） ==================== */
+.yz-toolbar {
+  display: grid;
+  grid-template-columns: 1fr minmax(200px, 380px) 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-subtle);
+  position: relative;
+  z-index: 20;
+}
+
+.yz-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.yz-toolbar-center {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.yz-toolbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+.yz-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  padding: 0 8px 0 4px;
+  white-space: nowrap;
+}
+
+.yz-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+/* 中央 Xcode / Safari 調ドキュメントタイトル＆Spotlight ピル */
+.yz-spotlight-pill {
+  width: 100%;
+  max-width: 340px;
+  height: 28px;
+  padding: 0 9px 0 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: background 0.18s var(--ease-apple), border-color 0.18s var(--ease-apple), box-shadow 0.18s;
+}
+
+.yz-spotlight-pill:hover {
+  background: var(--bg-segment);
+  border-color: var(--border);
+  box-shadow: var(--inner-glow);
+}
+
+.yz-spotlight-pill:active {
+  transform: scale(0.985);
+}
+
+.yz-spotlight-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yz-spotlight-pill .yz-ico {
+  color: var(--text-muted);
+  transition: color 0.15s;
+}
+
+.yz-spotlight-pill:hover .yz-ico {
+  color: var(--accent);
+}
+
+.yz-spotlight-pill .yz-kbd {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+.yz-spotlight-pill:hover .yz-kbd {
+  opacity: 1;
+}
+
+/* Apple セグメントコントロール */
+.yz-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--bg-segment);
+  border: 1px solid var(--border-subtle);
+}
+
+.yz-seg-btn {
+  height: 26px;
+  min-width: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 0.16s var(--ease-apple), color 0.14s, transform 0.1s, box-shadow 0.16s;
+}
+
+.yz-seg-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.yz-seg-btn:active {
+  transform: scale(0.95);
+}
+
+.yz-seg-btn.active {
+  background: var(--bg-segment-active);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.yz-seg-btn.active .yz-ico {
+  color: var(--accent);
+}
+
+.yz-seg-btn.recording {
+  background: rgba(255, 107, 122, 0.18);
+  color: var(--danger);
+  animation: yzPulse 1.4s ease-in-out infinite;
+}
+
+/* ==================== ボタン & 入力コントロール ==================== */
+.yz-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s var(--ease-apple), color 0.15s, transform 0.1s, border-color 0.15s;
+}
+
+.yz-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.yz-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.yz-icon-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.yz-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: var(--inner-glow);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s var(--ease-apple), border-color 0.15s, color 0.15s, transform 0.1s;
+}
+
+.yz-btn:hover {
+  background: var(--bg-elevated-2);
+  border-color: var(--border-strong);
+}
+
+.yz-btn:active {
+  transform: scale(0.97);
+}
+
+.yz-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  transform: none;
+}
+
+.yz-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+.yz-btn-ghost:hover {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text-primary);
+}
+
+.yz-btn-active {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent-border) !important;
+  color: var(--accent) !important;
+}
+
+.yz-btn-accent {
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 3px rgba(0, 0, 0, 0.2);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.yz-btn-accent:hover {
+  background: var(--accent-strong);
+  border-color: transparent;
+}
+
+.yz-btn-danger {
+  border-color: rgba(255, 107, 122, 0.32);
+  color: var(--danger);
+  background: rgba(255, 107, 122, 0.08);
+}
+
+.yz-btn-danger:hover {
+  background: rgba(255, 107, 122, 0.16);
+  border-color: rgba(255, 107, 122, 0.5);
+}
+
+.yz-btn-sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+
+.yz-btn-xs {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  border-radius: 5px;
+}
+
+.yz-btn-rec {
+  color: var(--danger) !important;
+  background: rgba(255, 107, 122, 0.16) !important;
+  border-color: rgba(255, 107, 122, 0.45) !important;
+  animation: yzPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes yzPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.58; }
+}
+
+.yz-input,
+.yz-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+
+.yz-input::placeholder {
+  color: var(--text-muted);
+}
+
+.yz-input:focus,
+.yz-select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.yz-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.yz-check-label input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* ==================== タブバー（Safari / Nova 調シームレス・ピルタブ） ==================== */
+.yz-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px 4px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.yz-tabbar::-webkit-scrollbar {
+  display: none;
+}
+
+.yz-tabs-list {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.yz-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 25px;
+  min-width: 104px;
+  max-width: 216px;
+  padding: 0 7px 0 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  position: relative;
+  font-size: 11.8px;
+  font-weight: 450;
+  transition: background 0.16s var(--ease-apple), color 0.14s, box-shadow 0.16s, border-color 0.16s;
+}
+
+.yz-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.yz-tab.active {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm), var(--inner-glow);
+  color: var(--text-primary);
+  font-weight: 550;
+}
+
+.yz-tab-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yz-tab-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.yz-tab-dirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+.yz-tab-close {
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 5px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.14s, background 0.14s, color 0.14s;
+}
+
+.yz-tab:hover .yz-tab-close,
+.yz-tab.active .yz-tab-close {
+  opacity: 1;
+}
+
+.yz-tab-close:hover {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.yz-tab-add {
+  width: 27px;
+  height: 27px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s;
+}
+
+.yz-tab-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ==================== メインワークスペース ==================== */
+.yz-workspace {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+/* macOS インスペクタ / ナビゲータ風サイドバー */
+.yz-sidebar {
+  width: 288px;
+  min-width: 210px;
+  max-width: 560px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.yz-sidebar-nav {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  padding: 7px 8px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-panel);
+}
+
+.yz-side-tab {
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s var(--ease-apple), color 0.14s, box-shadow 0.15s;
+}
+
+.yz-side-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.yz-side-tab.active {
+  background: var(--bg-elevated);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.yz-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px 6px;
+  font-weight: 600;
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+.yz-sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.yz-sidebar-resizer {
+  width: 5px;
+  margin-left: -2px;
+  margin-right: -3px;
+  cursor: col-resize;
+  background: transparent;
+  flex-shrink: 0;
+  z-index: 10;
+  position: relative;
+  transition: background 0.16s;
+}
+
+.yz-sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.16s;
+}
+
+.yz-sidebar-resizer:hover::after,
+.yz-sidebar-resizer.dragging::after {
+  background: var(--accent);
+}
+
+.yz-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.yz-field label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.yz-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yz-row > .yz-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.yz-section-card {
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-segment);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.yz-section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Apple Settings 調グループリスト */
+.yz-list-card {
+  border-radius: var(--radius-md);
+  background: var(--bg-segment);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.yz-list-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.yz-list-row:last-child {
+  border-bottom: none;
+}
+
+.yz-list-row:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.yz-list-row-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* サイドバー内入力欄のソフトサーフェス化 */
+.yz-sidebar .yz-input {
+  background: var(--bg-segment);
+  border-color: transparent;
+  height: 29px;
+}
+
+.yz-sidebar .yz-input:hover {
+  background: var(--bg-hover);
+}
+
+.yz-sidebar .yz-input:focus {
+  background: var(--bg-app);
+  border-color: var(--accent);
+}
+
+/* ==================== エディタ領域 ==================== */
+.yz-editor-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-editor);
+  position: relative;
+}
+
+/* 外部変更通知バナー（洗練されたティントバー） */
+.yz-ext-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 14px;
+  background: rgba(240, 184, 102, 0.12);
+  border-bottom: 1px solid rgba(240, 184, 102, 0.35);
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Safari / Xcode 調 フローティング検索・置換ガラスカード */
+.yz-findbar {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 40;
+  width: min(460px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-chrome-glass);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  animation: yzPopIn 0.18s var(--ease-apple);
+}
+
+.yz-find-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.yz-find-row .yz-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+}
+
+.yz-find-toggle {
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.14s;
+}
+
+.yz-find-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.yz-find-toggle.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.yz-findbar-count {
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-segment);
+  white-space: nowrap;
+}
+
+.yz-findbar-count:empty {
+  display: none;
+}
+
+.yz-findbar-count.no-matches {
+  color: var(--danger);
+  background: rgba(255, 107, 122, 0.14);
+}
+
+.yz-panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+}
+
+.yz-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+.yz-pane-split {
+  border-left: 1px solid var(--border);
+}
+
+.yz-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.yz-editor-mount {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  user-select: text;
+}
+
+/* ルーラー（桁定規） */
+.yz-ruler-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* ==================== CodeMirror 6（研ぎ澄まされたタイポグラフィ） ==================== */
+.cm-editor {
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  background: var(--bg-editor);
+  color: var(--text-primary);
+}
+
+.cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-scroller {
+  overflow: auto;
+  line-height: 1.72;
+}
+
+.cm-content {
+  padding: 14px 24px 44vh 10px !important;
+}
+
+.cm-gutters {
+  background: var(--bg-editor) !important;
+  color: var(--text-muted) !important;
+  border-right: 1px solid var(--border-subtle) !important;
+  padding: 14px 6px 0 4px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.cm-lineNumbers .cm-gutterElement {
+  font-size: 0.84em;
+  opacity: 0.65;
+  padding: 0 8px 0 6px !important;
+  transition: opacity 0.12s;
+}
+
+.cm-foldGutter .cm-gutterElement {
+  opacity: 0.35;
+  transition: opacity 0.14s;
+}
+
+.cm-gutters:hover .cm-foldGutter .cm-gutterElement {
+  opacity: 0.85;
+}
+
+.cm-activeLineGutter {
+  background: transparent !important;
+  color: var(--text-primary) !important;
+  opacity: 1 !important;
+  font-weight: 600;
+}
+
+.cm-activeLine {
+  background: rgba(128, 128, 148, 0.045) !important;
+}
+
+.cm-cursor,
+.cm-dropCursor {
+  border-left: 2px solid var(--accent) !important;
+}
+
+.cm-selectionBackground,
+::selection {
+  background: rgba(94, 158, 255, 0.24) !important;
+}
+
+.cm-selectionMatch {
+  background: rgba(100, 168, 255, 0.2) !important;
+  border-radius: 3px;
+}
+
+.cm-matchingBracket {
+  background: var(--accent-soft) !important;
+  outline: 1px solid var(--accent-border);
+  border-radius: 2px;
+}
+
+/* 不可視文字（控えめで視認性が高い表現） */
+.yz-inv-space {
+  position: relative;
+}
+.yz-inv-space::before {
+  content: "·";
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--inv-space);
+  pointer-events: none;
+}
+
+.yz-inv-fullspace {
+  position: relative;
+  border: 1px solid var(--inv-fullspace);
+  border-radius: 3px;
+  background: rgba(94, 158, 255, 0.08);
+}
+
+.yz-inv-tab {
+  position: relative;
+}
+.yz-inv-tab::before {
+  content: "→";
+  position: absolute;
+  left: 2px;
+  color: var(--inv-space);
+  pointer-events: none;
+  font-size: 0.82em;
+}
+
+.yz-eol-mark {
+  color: var(--inv-eol);
+  font-size: 0.8em;
+  margin-left: 2px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.yz-eof-mark {
+  color: var(--accent);
+  font-size: 0.72em;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid var(--accent-border);
+  border-radius: 4px;
+  user-select: none;
+}
+
+/* ブックマーク（栞）ガター */
+.yz-bookmark-gutter {
+  width: 22px;
+  cursor: pointer;
+}
+
+.yz-bookmark-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  padding-left: 4px;
+}
+
+.yz-bookmarked-line {
+  background: rgba(94, 158, 255, 0.09) !important;
+}
+
+/* 検索キーワード全件常時ハイライト */
+.yz-search-highlight {
+  background: rgba(240, 184, 102, 0.28);
+  outline: 1px solid rgba(240, 184, 102, 0.65);
+  border-radius: 3px;
+}
+
+/* ==================== 超巨大ファイル仮想ビューア ==================== */
+.yz-large-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg-editor);
+}
+
+.yz-large-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.yz-large-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.yz-large-info {
+  color: var(--text-secondary);
+  flex: 1;
+}
+
+.yz-large-search-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yz-large-scroller {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  user-select: text;
+}
+
+.yz-large-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.yz-large-viewport {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+}
+
+.yz-large-row {
+  height: 24px;
+  line-height: 24px;
+  display: flex;
+  align-items: center;
+  white-space: pre;
+  padding-right: 16px;
+}
+
+.yz-large-row.active {
+  background: rgba(128, 128, 148, 0.1);
+}
+
+.yz-large-gutter {
+  width: 76px;
+  padding-right: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background: var(--bg-editor);
+  border-right: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.yz-large-text {
+  padding-left: 12px;
+  color: var(--text-primary);
+}
+
+.yz-large-inline-input {
+  flex: 1;
+  height: 22px;
+  margin-left: 8px;
+  padding: 0 8px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--accent);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  outline: none;
+}
+
+.yz-large-results {
+  height: 220px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+}
+
+.yz-large-results-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.yz-large-results-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 6px;
+}
+
+/* ==================== サイドバー各種リスト ==================== */
+.yz-hit-row,
+.yz-outline-item,
+.yz-tree-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  transition: background 0.12s;
+}
+
+.yz-hit-row:hover,
+.yz-outline-item:hover,
+.yz-tree-item:hover {
+  background: var(--bg-hover);
+}
+
+.yz-hit-loc {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.yz-hit-file {
+  color: var(--info);
+  font-weight: 550;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}
+
+.yz-hit-text {
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yz-outline-kind {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-segment);
+  color: var(--info);
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.yz-outline-label,
+.yz-tree-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yz-outline-line,
+.yz-tree-size {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.yz-tree-ico {
+  color: var(--text-muted);
+  display: inline-flex;
+}
+
+.yz-tree-ico.dir {
+  color: var(--info);
+}
+
+.yz-empty-hint {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.yz-transform-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.yz-macro-step {
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+/* ==================== ボトムステータスバー（静謐＆極薄ミニマル） ==================== */
+.yz-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  transition: color 0.18s;
+}
+
+.yz-statusbar:hover {
+  color: var(--text-secondary);
+}
+
+.yz-status-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.yz-status-item {
+  height: 20px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.14s, color 0.14s;
+}
+
+button.yz-status-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.yz-status-highlight {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ==================== Spotlight 調モーダル & ポップオーバーメニュー ==================== */
+.yz-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 10vh;
+  z-index: 100;
+  animation: yzFadeOverlay 0.16s ease-out;
+}
+
+@keyframes yzFadeOverlay {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.yz-modal {
+  width: min(620px, 92vw);
+  max-height: 76vh;
+  background: var(--bg-chrome-glass);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: yzModalIn 0.2s var(--ease-apple);
+}
+
+@keyframes yzModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes yzPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.yz-modal-wide {
+  width: min(980px, 94vw);
+  max-height: 82vh;
+}
+
+.yz-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+}
+
+.yz-modal-body {
+  padding: 14px 16px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.yz-spotlight-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 14.5px;
+  outline: none;
+  margin-bottom: 10px;
+}
+
+.yz-spotlight-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.yz-cmd-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-align: left;
+  transition: background 0.12s, color 0.12s;
+}
+
+.yz-cmd-item:hover,
+.yz-cmd-item.selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.yz-kbd {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-segment);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* コンテキスト＆プルダウンガラスメニュー */
+.yz-ctx-menu {
+  position: fixed;
+  min-width: 220px;
+  padding: 5px;
+  background: var(--bg-chrome-glass);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  animation: yzPopIn 0.14s var(--ease-apple);
+}
+
+.yz-ctx-item {
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  transition: background 0.1s, color 0.1s;
+}
+
+.yz-ctx-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.yz-ctx-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.yz-ctx-item:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.yz-ctx-item:disabled:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.yz-ctx-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+/* ==================== Diff / Hex / CSV / キーバインド ==================== */
+.yz-diff-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.yz-diff-table {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  user-select: text;
+}
+
+.yz-diff-row {
+  display: grid;
+  grid-template-columns: 48px 48px 22px 1fr;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.yz-diff-row.insert {
+  background: var(--diff-ins-bg);
+}
+
+.yz-diff-row.delete {
+  background: var(--diff-del-bg);
+}
+
+.yz-diff-ln {
+  padding: 0 7px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  border-right: 1px solid var(--border-subtle);
+  user-select: none;
+}
+
+.yz-diff-sign {
+  text-align: center;
+  font-weight: 700;
+}
+
+.yz-diff-row.insert .yz-diff-sign {
+  color: var(--success);
+}
+
+.yz-diff-row.delete .yz-diff-sign {
+  color: var(--danger);
+}
+
+.yz-diff-code {
+  padding: 0 10px;
+}
+
+.yz-hex-table {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: auto;
+  max-height: 60vh;
+  background: var(--bg-editor);
+  user-select: text;
+}
+
+.yz-hex-row {
+  display: grid;
+  grid-template-columns: 86px 1fr 164px;
+  gap: 12px;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: pre;
+}
+
+.yz-hex-row.header {
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+}
+
+.yz-hex-offset {
+  color: var(--accent);
+}
+
+.yz-hex-bytes {
+  color: var(--text-primary);
+  letter-spacing: 0.04em;
+}
+
+.yz-hex-ascii {
+  color: var(--info);
+  border-left: 1px solid var(--border-subtle);
+  padding-left: 10px;
+}
+
+.yz-csv-wrap {
+  overflow: auto;
+  max-height: 62vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-editor);
+  user-select: text;
+}
+
+.yz-csv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.yz-csv-table th,
+.yz-csv-table td {
+  padding: 6px 11px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.yz-csv-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.yz-csv-table th:hover {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
+.yz-csv-table tr:nth-child(even) td {
+  background: rgba(128, 128, 148, 0.03);
+}
+
+.yz-keymap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.yz-keymap-row:hover {
+  background: var(--bg-hover);
+}
+
+/* ==================== Markdown ライブプレビュー（Apple Notes 調の読みやすさ） ==================== */
+.yz-md-preview {
+  height: 100%;
+  overflow-y: auto;
+  padding: 26px 34px;
+  background: var(--bg-editor);
+  color: var(--text-primary);
+  line-height: 1.78;
+  font-size: 14.5px;
+  user-select: text;
+}
+
+.yz-md-preview h1,
+.yz-md-preview h2,
+.yz-md-preview h3,
+.yz-md-preview h4 {
+  color: var(--text-primary);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin: 22px 0 10px;
+  line-height: 1.3;
+}
+
+.yz-md-preview h1 {
+  font-size: 1.7em;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+
+.yz-md-preview h2 {
+  font-size: 1.32em;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 5px;
+}
+
+.yz-md-preview p {
+  margin: 10px 0;
+}
+
+.yz-md-preview ul,
+.yz-md-preview ol {
+  margin: 10px 0 10px 22px;
+}
+
+.yz-md-preview li {
+  margin: 4px 0;
+}
+
+.yz-md-preview li.yz-md-task {
+  list-style: none;
+  margin-left: -16px;
+}
+
+.yz-md-preview code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-segment);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+}
+
+.yz-md-preview pre.yz-md-pre {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.yz-md-preview pre.yz-md-pre code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.yz-md-preview blockquote {
+  margin: 14px 0;
+  padding: 8px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-secondary);
+  border-radius: 0 8px 8px 0;
+}
+
+.yz-md-preview hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 18px 0;
+}
+
+.yz-md-preview a {
+  color: var(--info);
+  text-decoration: none;
+}
+
+.yz-md-preview a:hover {
+  text-decoration: underline;
+}
+
+.yz-md-table {
+  border-collapse: collapse;
+  margin: 14px 0;
+  width: 100%;
+  font-size: 13px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.yz-md-table th,
+.yz-md-table td {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.yz-md-table th {
+  background: var(--bg-panel);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* ==================== トースト通知（Dynamic Island 調フロストピル） ==================== */
+.yz-toast-wrap {
+  position: fixed;
+  left: 50%;
+  bottom: 38px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 250;
+  pointer-events: none;
+}
+
+.yz-toast {
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--bg-chrome-glass);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  font-weight: 500;
+  animation: yzToastIn 0.22s var(--ease-apple);
+}
+
+@keyframes yzToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
