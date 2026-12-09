@@ -78,3 +78,9 @@ cargo build --release --features custom-protocol
 - **プライバシー**: 本ソフトウェアは、ユーザーが明示的に要求しない限り、外部ネットワークへ一切の情報を送信しません。
 - **コード署名ポリシー**: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) / [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)
 - **ライセンス**: [MIT License](LICENSE)
+
+## Code signing policy
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **Code Signing Policy & Team Roles**: See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)
+- **Privacy Policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
