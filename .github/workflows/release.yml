@@ -270,7 +270,7 @@ jobs:
           ($lines -join "`n") | Set-Content -Path "release-notes.md" -Encoding UTF8
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.package.outputs.tag }}
           name: Nagi Editor ${{ steps.package.outputs.tag }}
