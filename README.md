@@ -1,5 +1,7 @@
 # Nagi Editor（凪エディタ）
 
+**日本語** | [English](README.en.md)
+
 [![CI](https://github.com/shin9625/nagi-editor/actions/workflows/ci.yml/badge.svg)](https://github.com/shin9625/nagi-editor/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/shin9625/nagi-editor?color=0071e3&label=Download)](https://github.com/shin9625/nagi-editor/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
