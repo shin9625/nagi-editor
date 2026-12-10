@@ -5,53 +5,97 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6.svg)](https://github.com/shin9625/nagi-editor/releases/latest)
 
+**わずか約 5 MB。50 万行の巨大ログも一瞬で開き、79 ms で検索。**  
 **Nagi Editor** は、**Rust + Tauri v2 + Vanilla TypeScript + CodeMirror 6** で開発した、静謐で超軽量・超高速の日本語テキストエディタです。
 
-単一実行ファイルは **約 5 MB**。静かで洗練されたモダン UI の中に、Rust 製 Rope 巨大ファイルエンジン・日本語文字コード自動判別・不可視文字表示・マルチコア並列 Grep・ブックマーク・CSV 縦列揃え・16進バイナリダンプ・Markdown ライブプレビューを標準搭載しています。
+![Nagi Editor — Midnight ダークテーマ（アウトライン・不可視文字・正規表現フローティング置換）](docs/images/screenshot-midnight.png)
 
 ---
 
-## ダウンロード・インストール（Windows 10 / 11）
+## Nagi Editor の 5 つの強み
+
+### 1. 約 5 MB の超軽量設計 ＆ 爆速起動
+重い Electron ランタイムを使わず、Rust ネイティブバックエンド + OS 標準 WebView2 + フレームワークレス UI で構築。単一実行ファイルは **約 5.2 MB** で、ダブルクリックから瞬時に立ち上がります。
+
+### 2. 50 万行・数十 MB の超巨大ファイルも軽快に処理
+2 MB を超えるファイルを開くと、自動で Rust 製 **`ropey::Rope` + `memmap2` 仮想ビューポートエンジン**へ切替。可視行だけを描画するためメモリ消費を最小限に抑え、**500,000 行（66 MB）のログに対する全文検索もわずか 79 ms** で完了します。
+
+![Nagi Editor — 50 万行（66.45 MB）を Rope 仮想エンジンで表示＆79 ms 高速検索](docs/images/screenshot-largefile.png)
+
+### 3. 洗練されたモダン UI ＆ 快適な執筆体験
+ノイズを削ぎ落とした静かで美しいデザイン。**Midnight（ダーク） / Porcelain（ライト） / Obsidian（漆黒）** の 3 テーマをワンクリックで切り替えられ、**Markdown リアルタイムプレビュー（2 ペイン）**・**ウィンドウ幅折り返し**・**フローティング検索/置換カード（`Ctrl+F` / `Ctrl+R`）**・**集中モード（`F11`）** を備えています。
+
+![Nagi Editor — Porcelain ライトテーマ ＆ Markdown リアルタイムプレビュー 2 ペイン](docs/images/screenshot-porcelain.png)
+
+### 4. 日本語の実務作業に妥協なく対応
+- **文字コード自動判別・変換**: `UTF-8` / `UTF-8-BOM` / `Shift_JIS (CP932)` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `ISO-2022-JP`、改行コード（`CRLF` / `LF` / `CR` / 混在）に完全対応。
+- **不可視文字の可視化**: 全角スペース（`□`）・半角スペース・タブ・改行記号・`[EOF]` をリアルタイム表示。
+- **マルチコア並列 Grep ＆ 一括置換**: `ignore` + `rayon` により Shift_JIS と UTF-8 が混在したフォルダも自動判別し、元の文字コード・改行コードを維持したまま一括置換。
+- **データ・開発支援**: CSV/TSV テーブルビュー（検索・ソート）＆全角幅対応の縦列揃え、ブックマーク（栞）管理＆栞行抽出、矩形選択・マルチカーソル、16 進バイナリダンプ、JSON 整形・検証、Diff 差分比較、ログ自動追従（Tail モード）、アウトライン、キーボードマクロ。
+
+### 5. 完全オフライン ＆ 厳格なセキュリティ設計
+- **外部通信・テレメトリ完全ゼロ**: 編集内容や設定が外部へ送信されることは一切ありません。
+- **厳格な CSP ＆ 最小権限**: WebView 側で外部通信・任意スクリプト実行を遮断し、Tauri 権限も最小限に限定しています。
+
+---
+
+## ダウンロード・インストール（Windows 10 / 11 x64）
 
 **[▶ 最新版を GitHub Releases からダウンロード](https://github.com/shin9625/nagi-editor/releases/latest)**
 
 | 形式 | ファイル名 | 特徴 |
 | :--- | :--- | :--- |
-| **インストーラ版（おすすめ）** | `nagi-editor-v*-windows-x64-setup.exe` | 管理者権限不要。ウィザード形式でインストール・スタートメニュー登録まで完了します。 |
-| **ポータブル版** | `nagi-editor-v*-windows-x64-portable.zip` | 展開して `nagi-editor.exe` を起動するだけですぐに使えます。 |
-
-### 初回起動時の Windows SmartScreen について
-コード署名証明書の審査・適用前や新規リリース直後のバイナリを起動した際、Windows Defender SmartScreen の確認画面が表示される場合があります。
-
-1. 確認画面の **「詳細情報」** をクリック
-2. 表示された **「実行」** をクリック
-
-本ソフトウェアは完全オープンソースであり、すべての公式バイナリは GitHub Actions 上で公開ソースコードから自動ビルドされています。改ざんがないことは以下のコマンドで検証できます（詳細は [SECURITY.md](SECURITY.md) / [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) を参照）。
-
-```powershell
-# SHA-256 ハッシュ検証（リリースページの SHA256SUMS.txt と照合）
-Get-FileHash .\nagi-editor-v0.4.0-windows-x64-portable.zip -Algorithm SHA256
-
-# GitHub 公式 SLSA ビルド来歴証明の検証
-gh attestation verify .\nagi-editor-v0.4.0-windows-x64-portable.zip --repo shin9625/nagi-editor
-```
+| **インストーラ版（おすすめ）** | `nagi-editor-v*-windows-x64-setup.exe` | 管理者権限不要。ウィザード形式でインストール・スタートメニュー登録まで自動完了します。 |
+| **ポータブル版** | `nagi-editor-v*-windows-x64-portable.zip` | インストール不要。展開して `nagi-editor.exe` をダブルクリックするだけですぐに使えます。 |
 
 ---
 
-## 主な機能
+## ⚠️ 初回起動時の Windows 警告（SmartScreen）について（必読）
+
+> [!IMPORTANT]
+> **初回起動時に「Windows によって PC が保護されました」という青い警告画面が表示されます。**
+>
+> 本ソフトウェアは個人開発の無料オープンソースソフトウェアであり、**現時点では有料のデジタル署名（コード署名証明書）を付与していません**。Windows Defender SmartScreen は、デジタル署名がない新しい実行ファイルに対して一律で警告画面を表示する仕様となっています（ウイルス検知ではありません）。
+
+### 起動手順（初回のみ）
+1. 「Windows によって PC が保護されました」という画面が表示されたら、左側の **「詳細情報」** をクリックします。
+2. アプリ名が `nagi-editor-...` であることを確認します。
+3. 下部に現れる **「実行」** ボタンをクリックします（2 回目以降は警告なしで起動します）。
+
+### 安全性を確認していただくための 4 つの仕組み
+デジタル署名がない状態でも安心してご利用いただけるよう、以下を公開・提供しています：
+
+1. **100% 公開ソースコード ＆ GitHub Actions 自動ビルド**  
+   配布バイナリは開発者の手元ではなく、GitHub 公式サーバー上の公開ワークフロー（`.github/workflows/release.yml`）で本リポジトリのコードから自動ビルドされています。
+2. **GitHub 公式ビルド来歴証明（SLSA Attestation）での検証**  
+   ダウンロードしたファイルが改ざんされていない正規の GitHub Actions ビルドであることを、以下のコマンドで暗号学的に検証できます：
+   ```powershell
+   gh attestation verify .\nagi-editor-v0.4.0-windows-x64-portable.zip --repo shin9625/nagi-editor
+   ```
+3. **SHA-256 チェックサム検証**  
+   リリースページの `SHA256SUMS.txt` とハッシュ値が一致することを確認できます：
+   ```powershell
+   Get-FileHash .\nagi-editor-v0.4.0-windows-x64-portable.zip -Algorithm SHA256
+   ```
+4. **ご自身でソースコードからビルド可能**  
+   配布バイナリを使わず、下のビルド手順でローカル環境から直接 `.exe` を生成して利用することもできます。
+
+---
+
+## 主な機能一覧
 
 | カテゴリ | 機能 |
 | :--- | :--- |
-| **超軽量・高速設計** | Tauri v2 + フレームワークレス UI（バイナリ約 5 MB）。LTO + strip 最適化済み。 |
-| **大容量ファイル対応** | **2MB 超〜GB 級** のファイルは Rust `ropey::Rope` + `memmap2` 仮想ビューポートへ自動切替。数百万行も快適スクロール＆正規表現検索。 |
-| **日本語文字コード** | `UTF-8` / `UTF-8-BOM` / `Shift_JIS (CP932)` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `ISO-2022-JP` を自動判別・変換保存・再読込。改行コード（`CRLF`/`LF`/`CR`/混在）変換対応。 |
+| **超軽量・高速設計** | Tauri v2 + フレームワークレス UI（単体約 5.2 MB）。LTO + strip 最適化済み。 |
+| **大容量ファイル対応** | **2 MB 超〜GB 級** のファイルは Rust `ropey::Rope` + `memmap2` 仮想ビューポートへ自動切替。50 万行超も快適スクロール＆数十ミリ秒検索。 |
+| **日本語文字コード** | `UTF-8` / `UTF-8-BOM` / `Shift_JIS (CP932)` / `EUC-JP` / `UTF-16LE` / `UTF-16BE` / `ISO-2022-JP` 自動判別・変換保存・再読込。改行コード（`CRLF`/`LF`/`CR`/混在）変換。 |
 | **不可視文字の可視化** | 全角スペース・半角スペース・タブ・改行記号・`[EOF]` をリアルタイム表示。 |
-| **正規表現検索・置換** | `Ctrl+F` / `Ctrl+R` のフローティング検索カード。全件常時ハイライト、マルチライン `^` / `$`、`\n` / `\t` / `$1` 後方参照、一致行の新タブ抽出に対応。 |
-| **並列 Grep & 一括置換** | `ignore` + `rayon` によるマルチコア並列フォルダ検索。Shift_JIS / UTF-8 混在フォルダも自動判別し、元の文字コード・改行コードを維持して一括置換。 |
+| **正規表現検索・置換** | `Ctrl+F` / `Ctrl+R` のフローティング検索カード。全件ハイライト、マルチライン `^` / `$`、`\n` / `\t` / `$1` 後方参照、一致行の新タブ抽出。 |
+| **並列 Grep ＆ 一括置換** | `ignore` + `rayon` によるマルチコア並列フォルダ検索。文字コード混在フォルダも自動判別し、元の文字コード・改行コードを維持して一括置換。 |
 | **高度編集・整形** | 矩形選択（`Alt+ドラッグ`）・マルチカーソル（`Ctrl+D`）・矩形ペースト・連番挿入・行頭/行末一括挿入・全角⇔半角・昇順/降順ソート・重複行/空行削除。 |
 | **ブックマーク（栞）** | `Ctrl+F2`（またはガタークリック）で栞設定、`F2`/`Shift+F2` 移動、栞行だけ新タブ抽出・一括削除。 |
 | **CSV / TSV 対応** | 検索・ソート可能なテーブルビュー（`Ctrl+Shift+T`）＋ 全角/半角幅を考慮した縦列揃え整形。 |
-| **開発・運用支援** | 16進バイナリダンプ（Hex Viewer）・Markdown ライブプレビュー・JSON 整形/圧縮/構文チェック・外部変更検知＆ログ自動追従（Tail モード）・Diff 比較・アウトライン・フォルダツリー・キーボードマクロ。 |
+| **開発・運用支援** | 16 進バイナリダンプ（Hex Viewer）・Markdown ライブプレビュー・JSON 整形/圧縮/構文チェック・外部変更検知＆Tail モード・Diff 比較・アウトライン・フォルダツリー・キーボードマクロ。 |
 | **快適な UX** | ウィンドウ幅リアルタイム折り返し / 固定桁折り返し / 折り返しなし、集中モード（`F11`）、セッション自動復元、最近開いたファイル履歴、タブ右クリックメニュー、フォント選択、キーバインドカスタマイズ、3 テーマ（Midnight / Porcelain / Obsidian）。 |
 
 ---
@@ -74,13 +118,7 @@ cargo build --release --features custom-protocol
 
 ---
 
-## セキュリティ・プライバシー・コード署名
-- **プライバシー**: 本ソフトウェアは、ユーザーが明示的に要求しない限り、外部ネットワークへ一切の情報を送信しません。
-- **コード署名ポリシー**: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md) / [docs/CODE_SIGNING.md](docs/CODE_SIGNING.md)
+## セキュリティ・プライバシー・ライセンス
+- **プライバシー**: 本ソフトウェアは完全オフライン動作です。編集内容・設定・利用状況などのデータを外部へ送信することは一切ありません。
+- **セキュリティ詳細**: [SECURITY.md](SECURITY.md)
 - **ライセンス**: [MIT License](LICENSE)
-
-## Code signing policy
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- **Code Signing Policy & Team Roles**: See [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md)
-- **Privacy Policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.

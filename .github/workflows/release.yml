@@ -236,15 +236,16 @@ jobs:
 
           if ($signed) {
             $lines += @(
-              "コード署名済み (Authenticode) の正規ビルドです。",
-              "Free code signing provided by SignPath.io, certificate by SignPath Foundation."
+              "コード署名済み (Authenticode) の正規ビルドです。"
             )
           } else {
             $lines += @(
-              "**コード署名審査準備中（GitHub 公式ビルド来歴証明 SLSA Attestation ＆ SHA-256 検証対応）**",
+              "> [!IMPORTANT]",
+              "> **未署名ビルドのため、初回起動時に Windows SmartScreen の警告画面が表示されます**",
+              "> 個人開発の無料オープンソースのため現時点ではデジタル署名を付与していません（ウイルス検知ではありません）。",
+              "> 警告が表示された場合は、**「詳細情報」→「実行」** の順にクリックして起動してください。",
               "",
-              "初回起動時に Windows SmartScreen の確認画面が表示された場合は、**「詳細情報」→「実行」** をクリックしてください。",
-              "公開ソースコードから GitHub Actions 上で自動ビルドされた正規バイナリであり、以下の SHA-256 チェックサムおよび GitHub Attestation で改ざんがないことを確認できます。"
+              "すべての配布バイナリは公開ソースコードから GitHub Actions 上で自動ビルドされており、以下の SHA-256 チェックサムおよび GitHub SLSA Attestation により改ざんがないことを確認できます。"
             )
           }
 
