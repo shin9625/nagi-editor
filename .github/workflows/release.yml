@@ -204,7 +204,7 @@ jobs:
           Write-Output "tag=$tag" >> $env:GITHUB_OUTPUT
 
       - name: Generate GitHub SLSA Build Provenance Attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release-artifacts/*.zip
