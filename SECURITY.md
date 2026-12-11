@@ -13,13 +13,13 @@
 #### 方法 A: SHA-256 チェックサムの照合
 リリースの `SHA256SUMS.txt` に記載された値と一致することを確認します。
 ```powershell
-Get-FileHash .\nagi-editor-v0.5.0-windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\nagi-editor-v0.5.1-windows-x64-portable.zip -Algorithm SHA256
 ```
 
 #### 方法 B: GitHub 公式ビルド来歴証明（SLSA Attestation）の検証
 GitHub Actions の公式ランナーが本リポジトリの公開ソースコードから直接生成したバイナリであることを暗号学的に検証します。
 ```powershell
-gh attestation verify .\nagi-editor-v0.5.0-windows-x64-portable.zip --repo shin9625/nagi-editor
+gh attestation verify .\nagi-editor-v0.5.1-windows-x64-portable.zip --repo shin9625/nagi-editor
 ```
 
 #### 方法 C: ソースコードからのローカルビルド

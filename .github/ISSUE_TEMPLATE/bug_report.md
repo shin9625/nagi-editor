@@ -18,5 +18,5 @@ labels: bug
 
 ## 環境
 - OS: Windows 11 / Windows 10
-- Nagi Editor バージョン: 例 v0.5.0
+- Nagi Editor バージョン: 例 v0.5.1
 - 対象ファイルの文字コード・サイズ（該当する場合）: 例 Shift_JIS / 10MB

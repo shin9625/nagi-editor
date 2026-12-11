@@ -398,6 +398,8 @@ class NagiApp {
     this.hiddenFileInput = document.getElementById("hidden-file-input") as HTMLInputElement;
 
     this.bindUiEvents();
+    document.getElementById("yz-shell")?.classList.toggle("focus-mode", this.focusMode);
+    document.getElementById("btn-focus-exit")?.classList.toggle("hidden", !this.focusMode);
   }
 
   private bindUiEvents(): void {
@@ -923,7 +925,16 @@ class NagiApp {
     this.focusMode = !this.focusMode;
     document.getElementById("yz-shell")?.classList.toggle("focus-mode", this.focusMode);
     document.getElementById("btn-focus-exit")?.classList.toggle("hidden", !this.focusMode);
-    this.toast(this.focusMode ? "集中モードを ON にしました（Esc / F11 で終了）" : "集中モードを終了しました");
+    const loc = this.getLocale();
+    this.toast(
+      loc === "ja"
+        ? this.focusMode
+          ? "集中モードを ON にしました（Esc / F11 で終了）"
+          : "集中モードを終了しました"
+        : this.focusMode
+        ? "Focus Mode ON (Press Esc or F11 to exit)"
+        : "Exited Focus Mode"
+    );
   }
 
   private updateRulerPosition(): void {

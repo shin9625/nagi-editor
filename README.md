@@ -73,12 +73,12 @@
 2. **GitHub 公式ビルド来歴証明（SLSA Attestation）での検証**  
    ダウンロードしたファイルが改ざんされていない正規の GitHub Actions ビルドであることを、以下のコマンドで暗号学的に検証できます：
    ```powershell
-   gh attestation verify .\nagi-editor-v0.5.0-windows-x64-portable.zip --repo shin9625/nagi-editor
+   gh attestation verify .\nagi-editor-v0.5.1-windows-x64-portable.zip --repo shin9625/nagi-editor
    ```
 3. **SHA-256 チェックサム検証**  
    リリースページの `SHA256SUMS.txt` とハッシュ値が一致することを確認できます：
    ```powershell
-   Get-FileHash .\nagi-editor-v0.5.0-windows-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\nagi-editor-v0.5.1-windows-x64-portable.zip -Algorithm SHA256
    ```
 4. **ご自身でソースコードからビルド可能**  
    配布バイナリを使わず、下のビルド手順でローカル環境から直接 `.exe` を生成して利用することもできます。

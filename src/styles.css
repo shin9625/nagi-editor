@@ -273,7 +273,7 @@ body,
 
 /* 集中（フォーカス）モード */
 .yz-shell.focus-mode {
-  grid-template-rows: 0px 0px 1fr 24px;
+  grid-template-rows: 1fr 24px;
 }
 
 .yz-shell.focus-mode .yz-toolbar,
