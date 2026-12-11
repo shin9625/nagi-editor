@@ -140,7 +140,7 @@ jobs:
       - name: Sign binaries with Azure Trusted Signing (if configured)
         id: sign_azure
         if: steps.sign_signpath.outcome != 'success' && steps.sign_pfx.outputs.signed != 'true' && steps.check_azure.outputs.enabled == 'true'
-        uses: azure/trusted-signing-action@v0
+        uses: azure/trusted-signing-action@v2
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
