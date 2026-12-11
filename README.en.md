@@ -10,7 +10,7 @@
 **Only ~5 MB. Open 500,000-line logs instantly and search them in 79 ms.**  
 **Nagi Editor** is a calm, ultra-lightweight, high-performance text editor for Windows built with **Rust + Tauri v2 + Vanilla TypeScript + CodeMirror 6**.
 
-![Nagi Editor — Midnight Dark Theme (Outline, Invisible Characters, Floating Regex Find & Replace)](docs/images/screenshot-midnight.png)
+![Nagi Editor — Midnight Dark Theme (Outline, Invisible Characters, Floating Regex Find & Replace)](docs/images/screenshot-en.png)
 
 ---
 
@@ -19,8 +19,8 @@
 ### 1. ~5 MB Footprint & Instant Startup
 Built with a native Rust backend, Windows WebView2, and a framework-less TypeScript UI (no heavy Electron runtime). The standalone executable is **~5.2 MB** and starts almost instantaneously.
 
-### 2. Effortless Large-File Handling (500K+ Lines / Multi-MB to GB)
-Files larger than 2 MB automatically switch to a Rust **`ropey::Rope` + `memmap2` virtual viewport engine**. Only visible lines are rendered, keeping memory usage minimal while searching **500,000 lines (66.45 MB) in just 79 ms**.
+### 2. Multi-GB Zero-Copy Large File Engine (5 GB+ / Tens of GB)
+Files over 2 MB automatically switch to the Rust **zero-copy `mmap` + sparse line-index virtual viewport engine**. Without loading the whole file into RAM, it decodes only visible lines on demand and scales virtual scrolling—allowing you to open **5 GB+ logs instantaneously with minimal memory**, run multi-core parallel searches (500K lines in 79 ms), edit lines inline, and stream-save safely.
 
 ![Nagi Editor — 500,000 lines (66.45 MB) in Rope Virtual Engine with 79 ms search](docs/images/screenshot-largefile.png)
 
@@ -29,7 +29,8 @@ A distraction-free, refined interface with 3 built-in themes (**Midnight Dark / 
 
 ![Nagi Editor — Porcelain Light Theme & 2-Pane Live Markdown Preview](docs/images/screenshot-porcelain.png)
 
-### 4. Built for Real-World Multilingual & Japanese Text Processing
+### 4. Global Bilingual UI & Full Encoding Power
+- **Installer Language Selector & Bilingual UI (English / 日本語)**: Choose English or Japanese right in the Windows installer, auto-detect OS language on launch, and switch anytime with one click (`EN / JA` in the status bar or `Ctrl+Shift+P`).
 - **Auto Encoding Detection & Conversion**: `UTF-8`, `UTF-8-BOM`, `Shift_JIS (CP932)`, `EUC-JP`, `UTF-16LE`, `UTF-16BE`, `ISO-2022-JP`, plus `CRLF` / `LF` / `CR` / mixed line ending detection and conversion.
 - **Invisible Character Rendering**: Visualize full-width spaces (`□`), half-width spaces, tabs, line breaks, and `[EOF]` in real time.
 - **Multi-Core Parallel Folder Grep & Batch Replace**: Powered by Rust `ignore` + `rayon`. Automatically detects mixed encodings across folders and replaces text while preserving each file's original encoding and line endings.
@@ -69,11 +70,11 @@ Every official binary is built automatically on GitHub Actions from this public 
 
 1. **GitHub SLSA Build Provenance Attestation**:
    ```powershell
-   gh attestation verify .\nagi-editor-v0.4.0-windows-x64-portable.zip --repo shin9625/nagi-editor
+   gh attestation verify .\nagi-editor-v0.5.0-windows-x64-portable.zip --repo shin9625/nagi-editor
    ```
 2. **SHA-256 Checksum** (compare with `SHA256SUMS.txt` in the release assets):
    ```powershell
-   Get-FileHash .\nagi-editor-v0.4.0-windows-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\nagi-editor-v0.5.0-windows-x64-portable.zip -Algorithm SHA256
    ```
 3. **Build from Source**: Follow the build steps below to compile `.exe` directly on your own machine.
 

@@ -159,6 +159,8 @@ export type KeymapPreset = "standard" | "classic";
 
 export type WrapMode = "window" | "column" | "none";
 
+export type UiLocale = "auto" | "ja" | "en";
+
 export interface DocumentTab {
   id: string;
   bufferId: string;
@@ -187,6 +189,7 @@ export interface DocumentTab {
 }
 
 export interface EditorSettings {
+  locale: UiLocale;
   theme: EditorTheme;
   fontSize: number;
   fontFamily: string;

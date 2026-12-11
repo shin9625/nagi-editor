@@ -9,6 +9,7 @@ import { detectDelimiter, parseDelimitedText } from "./csvUtils";
 import { KeymapManager, eventToShortcut } from "./keybindings";
 import { renderMarkdownHtml, validateAndFormatJson } from "./markdownPreview";
 import { icons } from "./icons";
+import { getWelcomeDoc, resolveLocale, t, type ResolvedLocale } from "./i18n";
 import {
   ALL_ENCODINGS,
   ALL_LINE_ENDINGS,
@@ -24,6 +25,7 @@ import {
   type LineEnding,
   type TextEncoding,
   type TextTransformOp,
+  type UiLocale,
   type WrapMode,
 } from "./types";
 
@@ -61,6 +63,7 @@ const FONT_PRESETS: { label: string; value: string }[] = [
 ];
 
 const DEFAULT_SETTINGS: EditorSettings = {
+  locale: "auto",
   theme: "midnight",
   fontSize: 14,
   fontFamily: FONT_PRESETS[0].value,
@@ -74,34 +77,6 @@ const DEFAULT_SETTINGS: EditorSettings = {
   rulerColumn: 100,
   highlightActiveLine: true,
 };
-
-const WELCOME_DOC = `# Nagi Editor
-
-Rust + Tauri v2 で構築された、静謐で超軽量・超高速の日本語テキストエディタです。
-
-## 主な特徴
-- **ハイブリッド巨大ファイルエンジン**
-  - 通常ファイルは CodeMirror 6 で日本語 IME・矩形選択（\`Alt + ドラッグ\`）・マルチカーソル（\`Ctrl + D\`）・11言語シンタックスハイライトを快適に動作。
-  - 2MB を超える大容量ファイルは Rust の \`ropey::Rope\` + \`memmap2\` 仮想ビューポートへ自動切替し、数百万行でも滑らかにスクロール・検索できます。
-- **日本語エンコーディングと制御文字の完全対応**
-  - \`UTF-8\` / \`UTF-8-BOM\` / \`Shift_JIS (CP932)\` / \`EUC-JP\` / \`UTF-16LE\` / \`UTF-16BE\` / \`ISO-2022-JP\` の自動判別・変換保存・再読込。
-  - 改行コード（\`CRLF\` / \`LF\` / \`CR\` / 混在）の検出と変換。
-  - 不可視文字の可視化：全角スペース「　　」・半角スペース「   」・タブ「	」・改行記号・\`[EOF]\`。
-- **マルチコア並列 Grep・ブックマーク・CSV 縦列揃え・16進ダンプ・Markdown プレビュー**
-  - ツールバー中央のコマンド検索（\`Ctrl + Shift + P\`）または右上のツールメニューからすべての機能へ即座にアクセスできます。
-
-## 基本ショートカット
-| ショートカット | 機能 |
-| :--- | :--- |
-| \`Ctrl + Shift + P\` | コマンドパレット |
-| \`Ctrl + N / O / S\` | 新規作成 / 開く / 保存 |
-| \`Ctrl + F / R\` | 検索 / 置換（全件ハイライト対応） |
-| \`Ctrl + Shift + F\` | フォルダ並列 Grep |
-| \`Ctrl + F2 / F2\` | ブックマーク設定 / 移動 |
-| \`Ctrl + Shift + D\` | Diff 差分比較 |
-| \`Alt + Z\` | 折り返し切替（窓幅 / 指定桁 / なし） |
-| \`F11\` | 集中（フォーカス）モード |
-`;
 
 class NagiApp {
   private settings: EditorSettings = this.loadSettings();
@@ -120,6 +95,8 @@ class NagiApp {
   private sessionTimer: number | null = null;
   private watchTimer: number | null = null;
   private ctxMenuEl: HTMLElement | null = null;
+  private resizingSidebar = false;
+  private globalUiEventsBound = false;
 
   private mainEditor: NagiCodeEditor | null = null;
   private largeViewer: LargeFileViewer | null = null;
@@ -176,24 +153,25 @@ class NagiApp {
       await this.openNativePath(filePath);
     }
 
-    // 3. 1つもタブがなければウェルカムタブを生成
+    // 3. 1つもタブがなければウェルカムタブを生成（OS言語に応じた日英切替）
     if (this.tabs.length === 0) {
       const bufId = await backend.createEmptyBuffer();
+      const welcome = getWelcomeDoc(this.getLocale());
       const welcomeTab: DocumentTab = {
         id: `tab-${this.tabSeq++}`,
         bufferId: bufId,
-        title: "ようこそ.md",
+        title: welcome.title,
         path: null,
-        content: WELCOME_DOC,
-        savedContent: WELCOME_DOC,
+        content: welcome.content,
+        savedContent: welcome.content,
         encoding: "UTF-8",
         lineEnding: "CRLF",
         language: "markdown",
         dirty: false,
         isLargeFile: false,
-        totalLines: WELCOME_DOC.split("\n").length,
-        totalChars: WELCOME_DOC.length,
-        sizeBytes: new TextEncoder().encode(WELCOME_DOC).length,
+        totalLines: welcome.content.split("\n").length,
+        totalChars: welcome.content.length,
+        sizeBytes: new TextEncoder().encode(welcome.content).length,
         hadDecodeErrors: false,
         cursorLine: 1,
         cursorCol: 1,
@@ -236,9 +214,14 @@ class NagiApp {
           parsed.wrapMode === "window" || parsed.wrapMode === "column" || parsed.wrapMode === "none"
             ? parsed.wrapMode
             : "window";
+        const locale: UiLocale =
+          parsed.locale === "ja" || parsed.locale === "en" || parsed.locale === "auto"
+            ? parsed.locale
+            : "auto";
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
+          locale,
           wrapMode,
           wordWrap: wrapMode !== "none",
         };
@@ -247,6 +230,10 @@ class NagiApp {
       // ignore
     }
     return { ...DEFAULT_SETTINGS };
+  }
+
+  private getLocale(): ResolvedLocale {
+    return resolveLocale(this.settings.locale);
   }
 
   private saveSettings(): void {
@@ -266,97 +253,98 @@ class NagiApp {
   }
 
   private renderShell(): void {
+    const loc = this.getLocale();
     const app = document.getElementById("app")!;
     app.innerHTML = `
       <div class="yz-shell" id="yz-shell">
-        <button class="yz-focus-exit hidden" id="btn-focus-exit" data-cmd="toggleFocusMode" title="集中モードを終了 (F11)">
-          ${icons.x(12)} 集中モードを終了
+        <button class="yz-focus-exit hidden" id="btn-focus-exit" data-cmd="toggleFocusMode" title="${t(loc, "focusExitTitle")}">
+          ${icons.x(12)} ${t(loc, "focusExit")}
         </button>
         <header class="yz-toolbar">
           <div class="yz-toolbar-left">
-            <button class="yz-icon-btn" id="btn-toggle-sidebar" title="サイドバーを表示 / 非表示">${icons.sidebar(16)}</button>
+            <button class="yz-icon-btn" id="btn-toggle-sidebar" title="${t(loc, "toggleSidebarTitle")}">${icons.sidebar(16)}</button>
             <div class="yz-brand" title="Nagi Editor">
               ${icons.brandNagi(17)}
               <span>Nagi</span>
             </div>
             <span class="yz-sep"></span>
-            <button class="yz-icon-btn" data-cmd="newTab" title="新規ファイル (Ctrl+N)">${icons.filePlus(16)}</button>
-            <button class="yz-icon-btn" data-cmd="openFile" title="ファイルを開く (Ctrl+O)">${icons.folderOpen(16)}</button>
-            <button class="yz-icon-btn" data-cmd="saveFile" title="保存 (Ctrl+S)">${icons.save(16)}</button>
+            <button class="yz-icon-btn" data-cmd="newTab" title="${t(loc, "newFileTitle")}">${icons.filePlus(16)}</button>
+            <button class="yz-icon-btn" data-cmd="openFile" title="${t(loc, "openFileTitle")}">${icons.folderOpen(16)}</button>
+            <button class="yz-icon-btn" data-cmd="saveFile" title="${t(loc, "saveFileTitle")}">${icons.save(16)}</button>
           </div>
 
           <div class="yz-toolbar-center">
-            <button class="yz-spotlight-pill" data-cmd="openCommandPalette" title="クリックでコマンドパレットを開く (Ctrl+Shift+P)">
+            <button class="yz-spotlight-pill" data-cmd="openCommandPalette" title="${t(loc, "cmdPaletteTitle")}">
               <span class="yz-spotlight-label">
                 ${icons.search(13)}
                 <span id="spotlight-title">Nagi</span>
               </span>
-              <span class="yz-kbd">⌘P</span>
+              <span class="yz-kbd">Ctrl+Shift+P</span>
             </button>
           </div>
 
           <div class="yz-toolbar-right">
-            <div class="yz-segment" role="group" aria-label="表示切替">
-              <button class="yz-seg-btn" id="btn-find" data-cmd="toggleFind" title="ファイル内検索 (Ctrl+F)">${icons.search(14)}</button>
-              <button class="yz-seg-btn" id="btn-wrap" data-cmd="toggleWrap" title="折り返し切替 (Alt+Z)">${icons.wrap(14)}</button>
-              <button class="yz-seg-btn" id="btn-invisibles" data-cmd="toggleInvisibles" title="不可視文字（全角スペース・改行）の表示切替">${icons.pilcrow(14)}</button>
-              <button class="yz-seg-btn" id="btn-split" data-cmd="toggleSplit" title="2ペイン画面分割">${icons.split(14)}</button>
-              <button class="yz-seg-btn" id="btn-md-preview" data-cmd="toggleMdPreview" title="Markdown ライブプレビュー">${icons.eye(14)}</button>
+            <div class="yz-segment" role="group" aria-label="View Controls">
+              <button class="yz-seg-btn" id="btn-find" data-cmd="toggleFind" title="${t(loc, "findTitle")}">${icons.search(14)}</button>
+              <button class="yz-seg-btn" id="btn-wrap" data-cmd="toggleWrap" title="${t(loc, "wrapTitle")}">${icons.wrap(14)}</button>
+              <button class="yz-seg-btn" id="btn-invisibles" data-cmd="toggleInvisibles" title="${t(loc, "invisiblesTitle")}">${icons.pilcrow(14)}</button>
+              <button class="yz-seg-btn" id="btn-split" data-cmd="toggleSplit" title="${t(loc, "splitTitle")}">${icons.split(14)}</button>
+              <button class="yz-seg-btn" id="btn-md-preview" data-cmd="toggleMdPreview" title="${t(loc, "mdPreviewTitle")}">${icons.eye(14)}</button>
             </div>
-            <button class="yz-icon-btn" id="btn-theme" data-cmd="cycleTheme" title="テーマ切替（Midnight / Porcelain / Obsidian）">${icons.moon(15)}</button>
-            <button class="yz-icon-btn" id="btn-tools-menu" title="ツールと設定（Diff / Hex / CSV / Tail / マクロ / フォント / キー設定）">${icons.more(16)}</button>
+            <button class="yz-icon-btn" id="btn-theme" data-cmd="cycleTheme" title="${t(loc, "themeTitle")}">${icons.moon(15)}</button>
+            <button class="yz-icon-btn" id="btn-tools-menu" title="${t(loc, "toolsMenuTitle")}">${icons.more(16)}</button>
           </div>
         </header>
 
         <nav class="yz-tabbar">
           <div class="yz-tabs-list" id="tabs-list"></div>
-          <button class="yz-tab-add" data-cmd="newTab" title="新しいタブ (Ctrl+N)">${icons.plus(14)}</button>
+          <button class="yz-tab-add" data-cmd="newTab" title="${t(loc, "newTabTitle")}">${icons.plus(14)}</button>
         </nav>
 
         <main class="yz-workspace">
           <aside class="yz-sidebar" id="sidebar">
-            <div class="yz-sidebar-nav" role="tablist" aria-label="ナビゲータ">
-              <button class="yz-side-tab" data-side="files" title="ファイルツリー">${icons.folder(15)}</button>
-              <button class="yz-side-tab" data-side="grep" title="並列 Grep / 一括置換">${icons.search(15)}</button>
-              <button class="yz-side-tab" data-side="outline" title="アウトライン">${icons.outline(15)}</button>
-              <button class="yz-side-tab" data-side="bookmarks" title="ブックマーク (Ctrl+F2 / F2)">${icons.bookmark(15)}</button>
-              <button class="yz-side-tab" data-side="macro" title="キーボードマクロ">${icons.record(15)}</button>
-              <button class="yz-side-tab" data-side="tools" title="テキスト整形・ツール">${icons.sliders(15)}</button>
+            <div class="yz-sidebar-nav" role="tablist" aria-label="Navigation">
+              <button class="yz-side-tab" data-side="files" title="${t(loc, "sideFilesTitle")}">${icons.folder(15)}</button>
+              <button class="yz-side-tab" data-side="grep" title="${t(loc, "sideGrepTitle")}">${icons.search(15)}</button>
+              <button class="yz-side-tab" data-side="outline" title="${t(loc, "sideOutlineTitle")}">${icons.outline(15)}</button>
+              <button class="yz-side-tab" data-side="bookmarks" title="${t(loc, "sideBookmarksTitle")}">${icons.bookmark(15)}</button>
+              <button class="yz-side-tab" data-side="macro" title="${t(loc, "sideMacroTitle")}">${icons.record(15)}</button>
+              <button class="yz-side-tab" data-side="tools" title="${t(loc, "sideToolsTitle")}">${icons.sliders(15)}</button>
             </div>
             <div class="yz-sidebar-header">
-              <span id="sidebar-title">アウトライン</span>
-              <button class="yz-icon-btn" id="sidebar-close" style="width:22px;height:22px;" title="サイドバーを閉じる">${icons.x(12)}</button>
+              <span id="sidebar-title">${t(loc, "sbTitleOutline")}</span>
+              <button class="yz-icon-btn" id="sidebar-close" style="width:22px;height:22px;" title="${t(loc, "closeSidebarTitle")}">${icons.x(12)}</button>
             </div>
             <div class="yz-sidebar-body" id="sidebar-body"></div>
           </aside>
-          <div class="yz-sidebar-resizer" id="sidebar-resizer" title="ドラッグして幅を調整"></div>
+          <div class="yz-sidebar-resizer" id="sidebar-resizer" title="${t(loc, "resizeSidebarTitle")}"></div>
 
           <section class="yz-editor-area">
             <div class="yz-ext-banner hidden" id="ext-banner">
-              <span>このファイルは外部プログラムによって変更されました。</span>
+              <span>${t(loc, "extModifiedMsg")}</span>
               <div class="yz-row">
-                <button class="yz-btn yz-btn-sm yz-btn-accent" id="ext-reload-btn">再読み込み</button>
-                <button class="yz-btn yz-btn-sm" id="ext-ignore-btn">無視</button>
+                <button class="yz-btn yz-btn-sm yz-btn-accent" id="ext-reload-btn">${t(loc, "reloadBtn")}</button>
+                <button class="yz-btn yz-btn-sm" id="ext-ignore-btn">${t(loc, "ignoreBtn")}</button>
               </div>
             </div>
 
             <div class="yz-findbar hidden" id="findbar" role="search">
               <div class="yz-find-row">
-                <input type="text" class="yz-input" id="find-query" placeholder="検索..." />
-                <button class="yz-find-toggle" id="find-regex-btn" title="正規表現">.*</button>
-                <button class="yz-find-toggle" id="find-case-btn" title="大文字/小文字を区別">Aa</button>
+                <input type="text" class="yz-input" id="find-query" placeholder="${t(loc, "findPlaceholder")}" />
+                <button class="yz-find-toggle" id="find-regex-btn" title="${t(loc, "findRegexTitle")}">.*</button>
+                <button class="yz-find-toggle" id="find-case-btn" title="${t(loc, "findCaseTitle")}">Aa</button>
                 <span class="yz-findbar-count" id="find-count"></span>
-                <button class="yz-icon-btn" id="find-prev" style="width:26px;height:26px;" title="前へ (Shift+Enter)">${icons.arrowUp(13)}</button>
-                <button class="yz-icon-btn" id="find-next" style="width:26px;height:26px;" title="次へ (Enter)">${icons.arrowDown(13)}</button>
-                <button class="yz-icon-btn" id="find-toggle-replace" style="width:26px;height:26px;" title="置換欄を開閉">${icons.replace(13)}</button>
-                <button class="yz-icon-btn" id="find-close" style="width:26px;height:26px;" title="閉じる (Esc)">${icons.x(13)}</button>
+                <button class="yz-icon-btn" id="find-prev" style="width:26px;height:26px;" title="${t(loc, "findPrevTitle")}">${icons.arrowUp(13)}</button>
+                <button class="yz-icon-btn" id="find-next" style="width:26px;height:26px;" title="${t(loc, "findNextTitle")}">${icons.arrowDown(13)}</button>
+                <button class="yz-icon-btn" id="find-toggle-replace" style="width:26px;height:26px;" title="${t(loc, "findToggleReplaceTitle")}">${icons.replace(13)}</button>
+                <button class="yz-icon-btn" id="find-close" style="width:26px;height:26px;" title="${t(loc, "closeEscTitle")}">${icons.x(13)}</button>
               </div>
               <div class="yz-find-row hidden" id="replace-row">
-                <input type="text" class="yz-input" id="replace-input" placeholder="置換後の文字列..." />
-                <button class="yz-btn yz-btn-sm" id="replace-one">置換</button>
-                <button class="yz-btn yz-btn-sm yz-btn-accent" id="replace-all">すべて</button>
-                <button class="yz-btn yz-btn-sm" id="find-extract" title="一致行を新タブへ抽出">抽出</button>
-                <button class="yz-btn yz-btn-sm yz-btn-ghost" id="find-clear-hl" title="ハイライト解除">解除</button>
+                <input type="text" class="yz-input" id="replace-input" placeholder="${t(loc, "replacePlaceholder")}" />
+                <button class="yz-btn yz-btn-sm" id="replace-one">${t(loc, "replaceOneBtn")}</button>
+                <button class="yz-btn yz-btn-sm yz-btn-accent" id="replace-all">${t(loc, "replaceAllBtn")}</button>
+                <button class="yz-btn yz-btn-sm" id="find-extract" title="${t(loc, "extractTitle")}">${t(loc, "extractBtn")}</button>
+                <button class="yz-btn yz-btn-sm yz-btn-ghost" id="find-clear-hl" title="${t(loc, "clearHlTitle")}">${t(loc, "clearHlBtn")}</button>
               </div>
             </div>
 
@@ -367,10 +355,10 @@ class NagiApp {
               </div>
               <div class="yz-pane yz-pane-split hidden" id="secondary-pane">
                 <div class="yz-pane-header">
-                  <span id="secondary-title">分割ペイン</span>
+                  <span id="secondary-title">${t(loc, "splitPaneDefault")}</span>
                   <div class="yz-row">
                     <select class="yz-select" id="secondary-tab-select" style="height:22px;font-size:11px;"></select>
-                    <button class="yz-icon-btn" data-cmd="toggleSplit" style="width:22px;height:22px;" title="閉じる">${icons.x(12)}</button>
+                    <button class="yz-icon-btn" data-cmd="toggleSplit" style="width:22px;height:22px;" title="${t(loc, "closeTitle")}">${icons.x(12)}</button>
                   </div>
                 </div>
                 <div class="yz-editor-mount" id="secondary-mount"></div>
@@ -413,22 +401,42 @@ class NagiApp {
   }
 
   private bindUiEvents(): void {
-    this.rootEl.addEventListener("click", (e) => {
-      const target = (e.target as HTMLElement).closest<HTMLElement>("[data-cmd]");
-      if (target) {
-        const cmd = target.dataset.cmd!;
-        void this.executeCommand(cmd);
-        return;
-      }
-      const sideBtn = (e.target as HTMLElement).closest<HTMLElement>("[data-side]");
-      if (sideBtn) {
-        const mode = sideBtn.dataset.side as Exclude<SidebarMode, "none">;
-        this.sidebarMode = mode;
-        this.lastSidebarMode = mode;
-        this.renderSidebar();
-        this.updateToolbarStates();
-      }
-    });
+    if (!this.globalUiEventsBound) {
+      this.globalUiEventsBound = true;
+      this.rootEl.addEventListener("click", (e) => {
+        const target = (e.target as HTMLElement).closest<HTMLElement>("[data-cmd]");
+        if (target) {
+          const cmd = target.dataset.cmd!;
+          void this.executeCommand(cmd);
+          return;
+        }
+        const sideBtn = (e.target as HTMLElement).closest<HTMLElement>("[data-side]");
+        if (sideBtn) {
+          const mode = sideBtn.dataset.side as Exclude<SidebarMode, "none">;
+          this.sidebarMode = mode;
+          this.lastSidebarMode = mode;
+          this.renderSidebar();
+          this.updateToolbarStates();
+        }
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (!this.resizingSidebar) return;
+        const nextWidth = Math.max(210, Math.min(560, e.clientX));
+        this.settings.sidebarWidth = nextWidth;
+        this.applySidebarWidth();
+      });
+      window.addEventListener("mouseup", () => {
+        if (!this.resizingSidebar) return;
+        this.resizingSidebar = false;
+        this.sidebarResizerEl.classList.remove("dragging");
+        document.body.style.cursor = "";
+        this.saveSettings();
+      });
+
+      // 右クリックメニュー外クリックで閉じる
+      window.addEventListener("click", () => this.closeContextMenu());
+    }
 
     document.getElementById("btn-toggle-sidebar")!.addEventListener("click", () => {
       if (this.sidebarMode === "none") {
@@ -453,25 +461,11 @@ class NagiApp {
     });
 
     // サイドバー幅のドラッグリサイズ
-    let resizing = false;
     this.sidebarResizerEl.addEventListener("mousedown", (e) => {
       e.preventDefault();
-      resizing = true;
+      this.resizingSidebar = true;
       this.sidebarResizerEl.classList.add("dragging");
       document.body.style.cursor = "col-resize";
-    });
-    window.addEventListener("mousemove", (e) => {
-      if (!resizing) return;
-      const nextWidth = Math.max(210, Math.min(560, e.clientX));
-      this.settings.sidebarWidth = nextWidth;
-      this.applySidebarWidth();
-    });
-    window.addEventListener("mouseup", () => {
-      if (!resizing) return;
-      resizing = false;
-      this.sidebarResizerEl.classList.remove("dragging");
-      document.body.style.cursor = "";
-      this.saveSettings();
     });
 
     // 外部変更通知バナー
@@ -486,9 +480,6 @@ class NagiApp {
         this.updateExternalBanner();
       }
     });
-
-    // 右クリックメニュー外クリックで閉じる
-    window.addEventListener("click", () => this.closeContextMenu());
 
     // フローティング検索・置換カード
     const findQuery = document.getElementById("find-query") as HTMLInputElement;
@@ -829,6 +820,9 @@ class NagiApp {
       case "openCommandPalette":
         this.openCommandPalette();
         break;
+      case "openUiLanguage":
+        this.openLanguageUiModal();
+        break;
     }
   }
 
@@ -859,15 +853,22 @@ class NagiApp {
     document.getElementById("btn-find")?.classList.toggle("active", this.findVisible);
     document.getElementById("btn-invisibles")?.classList.toggle("active", this.settings.showInvisibles);
 
+    const loc = this.getLocale();
     const wrapBtn = document.getElementById("btn-wrap");
     if (wrapBtn) {
       wrapBtn.classList.toggle("active", this.settings.wrapMode !== "none");
       wrapBtn.title =
-        this.settings.wrapMode === "window"
-          ? "折り返し: ウィンドウ幅 (クリックで切替)"
+        loc === "ja"
+          ? this.settings.wrapMode === "window"
+            ? "折り返し: ウィンドウ幅 (クリックで切替)"
+            : this.settings.wrapMode === "column"
+            ? `折り返し: ${this.settings.rulerColumn}桁 (クリックで切替)`
+            : "折り返し: なし (クリックで切替)"
+          : this.settings.wrapMode === "window"
+          ? "Word Wrap: Window (Click to cycle)"
           : this.settings.wrapMode === "column"
-          ? `折り返し: ${this.settings.rulerColumn}桁 (クリックで切替)`
-          : "折り返し: なし (クリックで切替)";
+          ? `Word Wrap: ${this.settings.rulerColumn} cols (Click to cycle)`
+          : "Word Wrap: Off (Click to cycle)";
     }
 
     document.getElementById("btn-split")?.classList.toggle("active", this.splitEnabled && !this.mdPreviewEnabled);
@@ -886,7 +887,10 @@ class NagiApp {
         porcelain: "Porcelain Light",
         obsidian: "Obsidian High Contrast",
       };
-      themeBtn.title = `テーマ: ${names[this.settings.theme]}（クリックで切替）`;
+      themeBtn.title =
+        loc === "ja"
+          ? `テーマ: ${names[this.settings.theme]}（クリックで切替）`
+          : `Theme: ${names[this.settings.theme]} (Click to cycle)`;
     }
 
     const activeTab = this.getActiveTab();
@@ -937,12 +941,13 @@ class NagiApp {
   // ==================== タブ管理 & マウント ====================
 
   private async createNewTab(): Promise<void> {
+    const loc = this.getLocale();
     const bufId = await backend.createEmptyBuffer();
     const num = this.tabSeq++;
     const tab: DocumentTab = {
       id: `tab-${num}`,
       bufferId: bufId,
-      title: `無題-${num}.txt`,
+      title: `${t(loc, "untitledPrefix")}-${num}.txt`,
       path: null,
       content: "",
       savedContent: "",
@@ -1039,6 +1044,7 @@ class NagiApp {
         totalLines: tab.totalLines,
         showInvisibles: this.settings.showInvisibles,
         lineEnding: tab.lineEnding,
+        locale: this.getLocale(),
         onLineEdited: (_lineIdx, newTotalChars) => {
           tab.dirty = true;
           tab.totalChars = newTotalChars;
@@ -1133,21 +1139,21 @@ class NagiApp {
       if (tab.isLargeFile) {
         const badge = document.createElement("span");
         badge.className = "yz-tab-badge";
-        badge.textContent = "ROPE";
+        badge.textContent = "MMAP";
         el.appendChild(badge);
       }
 
       if (tab.dirty) {
         const dot = document.createElement("span");
         dot.className = "yz-tab-dirty";
-        dot.title = "未保存の変更あり";
+        dot.title = this.getLocale() === "ja" ? "未保存の変更あり" : "Unsaved changes";
         el.appendChild(dot);
       }
 
       const closeBtn = document.createElement("button");
       closeBtn.className = "yz-tab-close";
       closeBtn.innerHTML = icons.x(11);
-      closeBtn.title = "タブを閉じる (Ctrl+W)";
+      closeBtn.title = this.getLocale() === "ja" ? "タブを閉じる (Ctrl+W)" : "Close Tab (Ctrl+W)";
       closeBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         void this.closeTab(tab.id);
@@ -1429,6 +1435,7 @@ class NagiApp {
   // ==================== サイドバー（Grep / アウトライン / マクロ / 整形） ====================
 
   private renderSidebar(): void {
+    const loc = this.getLocale();
     document.querySelectorAll<HTMLElement>(".yz-side-tab").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.side === this.sidebarMode);
     });
@@ -1444,61 +1451,62 @@ class NagiApp {
 
     switch (this.sidebarMode) {
       case "files":
-        this.sidebarTitleEl.textContent = "ファイル";
+        this.sidebarTitleEl.textContent = t(loc, "sbTitleFiles");
         void this.renderFilesSidebar();
         break;
       case "grep":
-        this.sidebarTitleEl.textContent = "並列 Grep / 一括置換";
+        this.sidebarTitleEl.textContent = t(loc, "sbTitleGrep");
         this.renderGrepSidebar();
         break;
       case "outline":
-        this.sidebarTitleEl.textContent = "アウトライン";
+        this.sidebarTitleEl.textContent = t(loc, "sbTitleOutline");
         void this.refreshOutline();
         break;
       case "bookmarks":
-        this.sidebarTitleEl.textContent = "ブックマーク";
+        this.sidebarTitleEl.textContent = t(loc, "sbTitleBookmarks");
         this.renderBookmarksSidebar();
         break;
       case "macro":
-        this.sidebarTitleEl.textContent = "キーボードマクロ";
+        this.sidebarTitleEl.textContent = t(loc, "sbTitleMacro");
         this.renderMacroSidebar();
         break;
       case "tools":
-        this.sidebarTitleEl.textContent = "整形・ツール";
+        this.sidebarTitleEl.textContent = t(loc, "sbTitleTools");
         this.renderToolsSidebar();
         break;
     }
   }
 
   private renderGrepSidebar(): void {
+    const loc = this.getLocale();
     this.sidebarBodyEl.innerHTML = `
       <div class="yz-field">
-        <label>対象フォルダ</label>
+        <label>${t(loc, "grepDirLabel")}</label>
         <div class="yz-row">
-          <input type="text" class="yz-input" id="grep-dir" placeholder="例: C:\\Projects\\my-app" />
-          <button class="yz-btn yz-btn-sm" id="grep-pick-dir">参照</button>
+          <input type="text" class="yz-input" id="grep-dir" placeholder="${t(loc, "grepDirPlaceholder")}" />
+          <button class="yz-btn yz-btn-sm" id="grep-pick-dir">${t(loc, "grepBrowse")}</button>
         </div>
       </div>
       <div class="yz-field">
-        <label>検索文字列 / 正規表現</label>
-        <input type="text" class="yz-input" id="grep-pattern" placeholder="検索パターン..." />
+        <label>${t(loc, "grepPatternLabel")}</label>
+        <input type="text" class="yz-input" id="grep-pattern" placeholder="${t(loc, "grepPatternPlaceholder")}" />
       </div>
       <div class="yz-field">
-        <label>置換文字列（一括置換時のみ）</label>
-        <input type="text" class="yz-input" id="grep-replace" placeholder="置換後テキスト..." />
+        <label>${t(loc, "grepReplaceLabel")}</label>
+        <input type="text" class="yz-input" id="grep-replace" placeholder="${t(loc, "grepReplacePlaceholder")}" />
       </div>
       <div class="yz-field">
-        <label>対象拡張子（カンマ区切り・空欄で全ファイル）</label>
-        <input type="text" class="yz-input" id="grep-exts" placeholder="例: rs,ts,md,txt,csv" />
+        <label>${t(loc, "grepExtsLabel")}</label>
+        <input type="text" class="yz-input" id="grep-exts" placeholder="${t(loc, "grepExtsPlaceholder")}" />
       </div>
       <div class="yz-row" style="flex-wrap:wrap;gap:10px;">
-        <label class="yz-check-label"><input type="checkbox" id="grep-regex" /> 正規表現</label>
-        <label class="yz-check-label"><input type="checkbox" id="grep-case" /> 大/小文字</label>
-        <label class="yz-check-label"><input type="checkbox" id="grep-gitignore" checked /> .gitignore 考慮</label>
+        <label class="yz-check-label"><input type="checkbox" id="grep-regex" /> ${t(loc, "grepRegex")}</label>
+        <label class="yz-check-label"><input type="checkbox" id="grep-case" /> ${t(loc, "grepCase")}</label>
+        <label class="yz-check-label"><input type="checkbox" id="grep-gitignore" checked /> ${t(loc, "grepGitignore")}</label>
       </div>
       <div class="yz-row">
-        <button class="yz-btn yz-btn-accent" id="grep-run" style="flex:1;">${icons.search(13)} 並列 Grep 実行</button>
-        <button class="yz-btn yz-btn-danger" id="grep-run-replace" title="対象フォルダを一括置換（元の文字コード維持）">一括置換</button>
+        <button class="yz-btn yz-btn-accent" id="grep-run" style="flex:1;">${icons.search(13)} ${t(loc, "grepRun")}</button>
+        <button class="yz-btn yz-btn-danger" id="grep-run-replace" title="${t(loc, "grepReplaceTitle")}">${t(loc, "grepReplaceBtn")}</button>
       </div>
       <div id="grep-meta" style="font-size:11.5px;color:var(--text-secondary);"></div>
       <div id="grep-results" style="display:flex;flex-direction:column;gap:2px;"></div>
@@ -1530,7 +1538,7 @@ class NagiApp {
     });
 
     const runGrep = async () => {
-      metaEl.textContent = "Rust + Rayon で並列検索中...";
+      metaEl.textContent = t(loc, "grepRunning");
       resEl.innerHTML = "";
       try {
         const res = await backend.grepFolder({
@@ -1542,9 +1550,14 @@ class NagiApp {
           respectGitignore: gitCheck.checked,
           maxResults: 3000,
         });
-        metaEl.textContent = `${res.hits.length.toLocaleString()} 件ヒット / ${res.matchedFiles} ファイル（走査: ${res.scannedFiles} 件 / ${res.elapsedMs} ms）`;
+        metaEl.textContent = t(loc, "grepMeta", {
+          hits: res.hits.length.toLocaleString(),
+          matched: res.matchedFiles,
+          scanned: res.scannedFiles,
+          ms: res.elapsedMs,
+        });
         if (res.hits.length === 0) {
-          resEl.innerHTML = `<div class="yz-empty-hint">一致する行は見つかりませんでした。</div>`;
+          resEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "grepNoMatch")}</div>`;
           return;
         }
         const frag = document.createDocumentFragment();
@@ -1614,15 +1627,16 @@ class NagiApp {
     if (this.sidebarMode !== "outline") return;
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
 
     if (tab.isLargeFile) {
-      this.sidebarBodyEl.innerHTML = `<div class="yz-empty-hint">超巨大ファイルモードでは負荷軽減のためアウトライン自動解析を停止しています。</div>`;
+      this.sidebarBodyEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "outlineLargeDisabled")}</div>`;
       return;
     }
 
     const items = await backend.getOutline(tab.content, tab.language);
     this.sidebarBodyEl.innerHTML = `
-      <input type="text" class="yz-input" id="outline-filter" placeholder="見出し・関数を絞り込み..." />
+      <input type="text" class="yz-input" id="outline-filter" placeholder="${t(loc, "outlineFilterPlaceholder")}" />
       <div id="outline-list" style="display:flex;flex-direction:column;gap:2px;"></div>
     `;
     const listEl = document.getElementById("outline-list")!;
@@ -1635,7 +1649,7 @@ class NagiApp {
         : items;
 
       if (filtered.length === 0) {
-        listEl.innerHTML = `<div class="yz-empty-hint">アウトライン項目がありません。<br/>見出し（# / ■ / 【）や関数定義を記述すると自動表示されます。</div>`;
+        listEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "outlineEmpty")}</div>`;
         return;
       }
       const frag = document.createDocumentFragment();
@@ -1660,34 +1674,35 @@ class NagiApp {
   }
 
   private renderMacroSidebar(): void {
+    const loc = this.getLocale();
     const recording = this.macroEngine.isRecording();
     const steps = this.macroEngine.getSteps();
 
     this.sidebarBodyEl.innerHTML = `
       <div class="yz-row">
         <button class="yz-btn ${recording ? "yz-btn-rec" : "yz-btn-accent"}" id="macro-toggle" style="flex:1;">
-          ${recording ? `${icons.stop(13)} 記録停止` : `${icons.record(13)} 記録開始`}
+          ${recording ? `${icons.stop(13)} ${t(loc, "macroStop")}` : `${icons.record(13)} ${t(loc, "macroStart")}`}
         </button>
-        <button class="yz-btn" id="macro-clear">クリア</button>
+        <button class="yz-btn" id="macro-clear">${t(loc, "macroClear")}</button>
       </div>
       <div class="yz-row">
         <input type="number" class="yz-input" id="macro-repeat" value="1" min="1" max="1000" style="width:72px;" />
-        <span style="font-size:11.5px;color:var(--text-secondary);">回</span>
+        <span style="font-size:11.5px;color:var(--text-secondary);">${t(loc, "macroTimes")}</span>
         <button class="yz-btn" id="macro-play" style="flex:1;" ${steps.length === 0 ? "disabled" : ""}>
-          ${icons.play(12)} 再生
+          ${icons.play(12)} ${t(loc, "macroPlay")}
         </button>
       </div>
       <div class="yz-row">
-        <button class="yz-btn yz-btn-sm" id="macro-export" style="flex:1;justify-content:center;">JSONコピー</button>
-        <button class="yz-btn yz-btn-sm" id="macro-import" style="flex:1;justify-content:center;">JSON読込</button>
+        <button class="yz-btn yz-btn-sm" id="macro-export" style="flex:1;justify-content:center;">JSON Copy</button>
+        <button class="yz-btn yz-btn-sm" id="macro-import" style="flex:1;justify-content:center;">JSON Import</button>
       </div>
-      <div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">記録済みステップ（${steps.length} 件）</div>
+      <div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">${t(loc, "macroStepsCount", { count: steps.length })}</div>
       <div id="macro-steps" style="display:flex;flex-direction:column;gap:4px;"></div>
     `;
 
     const stepsEl = document.getElementById("macro-steps")!;
     if (steps.length === 0) {
-      stepsEl.innerHTML = `<div class="yz-empty-hint">「記録開始」を押してテキスト入力・変換・置換を行うと操作が自動記録されます。</div>`;
+      stepsEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "macroEmpty")}</div>`;
     } else {
       stepsEl.innerHTML = steps
         .map((st, idx) => {
@@ -1757,45 +1772,61 @@ class NagiApp {
   }
 
   private renderToolsSidebar(): void {
-    const ops: { op: TextTransformOp; label: string }[] = [
-      { op: "toHalfWidth", label: "全角 → 半角" },
-      { op: "toFullWidth", label: "半角 → 全角" },
-      { op: "toUpperCase", label: "大文字化 (ABC)" },
-      { op: "toLowerCase", label: "小文字化 (abc)" },
-      { op: "sortAsc", label: "行ソート (昇順)" },
-      { op: "sortDesc", label: "行ソート (降順)" },
-      { op: "dedupeLines", label: "重複行を削除" },
-      { op: "removeEmptyLines", label: "空行を削除" },
-      { op: "trimTrailing", label: "行末空白を除去" },
-      { op: "addLineNumbers", label: "行番号を付与" },
-      { op: "tabsToSpaces", label: "Tab → Space" },
-      { op: "spacesToTabs", label: "Space → Tab" },
-    ];
+    const loc = this.getLocale();
+    const ops: { op: TextTransformOp; label: string }[] = loc === "ja"
+      ? [
+          { op: "toHalfWidth", label: "全角 → 半角" },
+          { op: "toFullWidth", label: "半角 → 全角" },
+          { op: "toUpperCase", label: "大文字化 (ABC)" },
+          { op: "toLowerCase", label: "小文字化 (abc)" },
+          { op: "sortAsc", label: "行ソート (昇順)" },
+          { op: "sortDesc", label: "行ソート (降順)" },
+          { op: "dedupeLines", label: "重複行を削除" },
+          { op: "removeEmptyLines", label: "空行を削除" },
+          { op: "trimTrailing", label: "行末空白を除去" },
+          { op: "addLineNumbers", label: "行番号を付与" },
+          { op: "tabsToSpaces", label: "Tab → Space" },
+          { op: "spacesToTabs", label: "Space → Tab" },
+        ]
+      : [
+          { op: "toHalfWidth", label: "Full → Half width" },
+          { op: "toFullWidth", label: "Half → Full width" },
+          { op: "toUpperCase", label: "UPPERCASE" },
+          { op: "toLowerCase", label: "lowercase" },
+          { op: "sortAsc", label: "Sort Lines (A→Z)" },
+          { op: "sortDesc", label: "Sort Lines (Z→A)" },
+          { op: "dedupeLines", label: "Dedupe Lines" },
+          { op: "removeEmptyLines", label: "Remove Empty Lines" },
+          { op: "trimTrailing", label: "Trim Trailing Space" },
+          { op: "addLineNumbers", label: "Add Line Numbers" },
+          { op: "tabsToSpaces", label: "Tab → Space" },
+          { op: "spacesToTabs", label: "Space → Tab" },
+        ];
 
     this.sidebarBodyEl.innerHTML = `
-      <div class="yz-section-title" style="padding:2px 2px 0;">テキスト変換（選択 / 全文）</div>
+      <div class="yz-section-title" style="padding:2px 2px 0;">${t(loc, "toolsTransformTitle")}</div>
       <div class="yz-transform-grid" id="transform-grid">
         ${ops.map((o) => `<button class="yz-btn yz-btn-sm" data-op="${o.op}">${o.label}</button>`).join("")}
       </div>
 
-      <div class="yz-section-title" style="padding:6px 2px 0;">矩形・連番・データ整形</div>
+      <div class="yz-section-title" style="padding:6px 2px 0;">${t(loc, "toolsUtilitiesTitle")}</div>
       <div class="yz-list-card">
-        <button class="yz-list-row" id="tool-rect-paste"><span>矩形（ボックス）ペースト</span><span class="yz-list-row-sub">縦貼り付け</span></button>
-        <button class="yz-list-row" id="tool-seq-num"><span>連番を一括挿入...</span><span class="yz-list-row-sub">0埋め対応</span></button>
-        <button class="yz-list-row" id="tool-prefix-suffix"><span>行頭・行末へ一括挿入...</span><span class="yz-list-row-sub">接頭/接尾</span></button>
-        <button class="yz-list-row" id="tool-csv-align"><span>CSV / TSV 縦列揃え</span><span class="yz-list-row-sub">全角幅対応</span></button>
-        <button class="yz-list-row" id="tool-json-fmt"><span>JSON 整形 (Pretty)</span><span class="yz-list-row-sub">インデント</span></button>
-        <button class="yz-list-row" id="tool-json-min"><span>JSON 圧縮 (Minify)</span><span class="yz-list-row-sub">1行化</span></button>
-        <button class="yz-list-row" id="tool-json-val"><span>JSON 構文チェック</span><span class="yz-list-row-sub">エラー位置</span></button>
+        <button class="yz-list-row" id="tool-rect-paste"><span>${t(loc, "toolsRectPaste")}</span><span class="yz-list-row-sub">${t(loc, "toolsRectPasteSub")}</span></button>
+        <button class="yz-list-row" id="tool-seq-num"><span>${t(loc, "toolsSeqNum")}</span><span class="yz-list-row-sub">${t(loc, "toolsSeqNumSub")}</span></button>
+        <button class="yz-list-row" id="tool-prefix-suffix"><span>${t(loc, "toolsPrefixSuffix")}</span><span class="yz-list-row-sub">${t(loc, "toolsPrefixSuffixSub")}</span></button>
+        <button class="yz-list-row" id="tool-csv-align"><span>${t(loc, "toolsCsvAlign")}</span><span class="yz-list-row-sub">${t(loc, "toolsCsvAlignSub")}</span></button>
+        <button class="yz-list-row" id="tool-json-fmt"><span>${t(loc, "toolsJsonFmt")}</span><span class="yz-list-row-sub">${t(loc, "toolsJsonFmtSub")}</span></button>
+        <button class="yz-list-row" id="tool-json-min"><span>${t(loc, "toolsJsonMin")}</span><span class="yz-list-row-sub">${t(loc, "toolsJsonMinSub")}</span></button>
+        <button class="yz-list-row" id="tool-json-val"><span>${t(loc, "toolsJsonVal")}</span><span class="yz-list-row-sub">${t(loc, "toolsJsonValSub")}</span></button>
       </div>
 
       <div class="yz-section-card" style="margin-top:4px;">
-        <div class="yz-section-title">${icons.zap(12)} Rope 仮想エンジン体験</div>
+        <div class="yz-section-title">${icons.zap(12)} ${t(loc, "toolsBenchTitle")}</div>
         <div style="font-size:11.5px;color:var(--text-secondary);line-height:1.55;">
-          50万行の日本語ログを生成し、Rope 仮想スクロールと全行正規表現検索の速度を体験できます。
+          ${t(loc, "toolsBenchDesc")}
         </div>
         <button class="yz-btn yz-btn-accent" id="btn-gen-large" style="width:100%;">
-          50万行ログを生成して開く
+          ${t(loc, "toolsBenchBtn")}
         </button>
       </div>
     `;
@@ -1867,49 +1898,64 @@ class NagiApp {
   private renderStatusBar(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
 
     const selText =
       tab.selectionChars > 0
-        ? `（選択: ${tab.selectionChars.toLocaleString()} 文字 / ${tab.selectionLines} 行）`
+        ? t(loc, "stSel", {
+            chars: tab.selectionChars.toLocaleString(),
+            lines: tab.selectionLines,
+          })
         : "";
 
     this.statusLeftEl.innerHTML = `
-      <button class="yz-status-item" id="st-goto" title="クリックで行ジャンプ">
-        行 ${tab.cursorLine.toLocaleString()}, 列 ${tab.cursorCol.toLocaleString()} ${selText}
+      <button class="yz-status-item" id="st-goto" title="${t(loc, "stGotoTitle")}">
+        ${t(loc, "stCursor", {
+          line: tab.cursorLine.toLocaleString(),
+          col: tab.cursorCol.toLocaleString(),
+        })}${selText}
       </button>
-      <span class="yz-status-item">全 ${tab.totalLines.toLocaleString()} 行 / ${tab.totalChars.toLocaleString()} 文字</span>
+      <span class="yz-status-item">${t(loc, "stTotal", {
+        lines: tab.totalLines.toLocaleString(),
+        chars: tab.totalChars.toLocaleString(),
+      })}</span>
       <span class="yz-status-item">${formatBytes(tab.sizeBytes)}</span>
       ${
         tab.bookmarks.length > 0
-          ? `<button class="yz-status-item yz-status-highlight" id="st-bookmarks" title="ブックマーク一覧を開く">${icons.bookmarkSolid(10)} ${tab.bookmarks.length}</button>`
+          ? `<button class="yz-status-item yz-status-highlight" id="st-bookmarks" title="${t(loc, "stBookmarksTitle")}">${icons.bookmarkSolid(10)} ${tab.bookmarks.length}</button>`
           : ""
       }
       ${
         tab.tailEnabled
-          ? `<button class="yz-status-item yz-status-highlight" id="st-tail" title="Tail 自動追従中（クリックで切替）">${icons.radio(11)} Tail</button>`
+          ? `<button class="yz-status-item yz-status-highlight" id="st-tail" title="${t(loc, "stTailTitle")}">${icons.radio(11)} Tail</button>`
           : ""
       }
     `;
 
     this.statusRightEl.innerHTML = `
-      <span class="yz-status-item ${tab.isLargeFile ? "yz-status-highlight" : ""}" title="現在の描画エンジン">
-        ${tab.isLargeFile ? "Rope 仮想モード" : "Standard"}
+      <span class="yz-status-item ${tab.isLargeFile ? "yz-status-highlight" : ""}" title="${t(loc, "stEngineTitle")}">
+        ${tab.isLargeFile ? t(loc, "stEngineLarge") : t(loc, "stEngineStd")}
       </span>
-      <button class="yz-status-item" id="st-wrap" title="折り返しモード・桁数設定">
+      <button class="yz-status-item" id="st-wrap" title="${t(loc, "stWrapTitle")}">
         ${
           this.settings.wrapMode === "window"
-            ? "折返: 窓幅"
+            ? t(loc, "stWrapWindow")
             : this.settings.wrapMode === "column"
-            ? `折返: ${this.settings.rulerColumn}桁`
-            : "折返: なし"
+            ? t(loc, "stWrapCol", { col: this.settings.rulerColumn })
+            : t(loc, "stWrapNone")
         }
       </button>
-      <button class="yz-status-item" id="st-indent" title="インデント幅の切替">
-        ${this.settings.insertSpaces ? `スペース: ${this.settings.tabSize}` : `タブ: ${this.settings.tabSize}`}
+      <button class="yz-status-item" id="st-indent" title="${t(loc, "stIndentTitle")}">
+        ${
+          this.settings.insertSpaces
+            ? t(loc, "stSpaces", { n: this.settings.tabSize })
+            : t(loc, "stTabs", { n: this.settings.tabSize })
+        }
       </button>
-      <button class="yz-status-item" id="st-encoding" title="文字コード変換・再読込">${tab.encoding}</button>
-      <button class="yz-status-item" id="st-eol" title="改行コード変換">${tab.lineEnding}</button>
-      <button class="yz-status-item" id="st-lang" title="言語モード切替">${LANGUAGE_LABELS[tab.language]}</button>
+      <button class="yz-status-item" id="st-encoding" title="${t(loc, "stEncodingTitle")}">${tab.encoding}</button>
+      <button class="yz-status-item" id="st-eol" title="${t(loc, "stEolTitle")}">${tab.lineEnding}</button>
+      <button class="yz-status-item" id="st-lang" title="${t(loc, "stLangModeTitle")}">${LANGUAGE_LABELS[tab.language]}</button>
+      <button class="yz-status-item" id="st-ui-lang" title="${t(loc, "stUiLangTitle")}">${loc.toUpperCase()}</button>
     `;
 
     document.getElementById("st-goto")?.addEventListener("click", () => this.openGotoLineModal());
@@ -1923,6 +1969,7 @@ class NagiApp {
     document.getElementById("st-encoding")?.addEventListener("click", () => this.openEncodingModal());
     document.getElementById("st-eol")?.addEventListener("click", () => this.openLineEndingModal());
     document.getElementById("st-lang")?.addEventListener("click", () => this.openLanguageModal());
+    document.getElementById("st-ui-lang")?.addEventListener("click", () => this.openLanguageUiModal());
     document.getElementById("st-indent")?.addEventListener("click", () => {
       this.settings.tabSize = this.settings.tabSize === 4 ? 2 : 4;
       this.saveSettings();
@@ -2151,56 +2198,105 @@ class NagiApp {
   }
 
   private openCommandPalette(): void {
+    const loc = this.getLocale();
     const k = (cmd: string) => this.keymap.getShortcut(cmd) || undefined;
-    const commands: { label: string; kbd?: string; run: () => void }[] = [
-      { label: "新規ファイルを作成", kbd: k("newTab"), run: () => void this.createNewTab() },
-      { label: "ファイルを開く", kbd: k("openFile"), run: () => void this.openFileFlow() },
-      { label: "最近開いたファイル履歴を開く", run: () => this.openRecentFilesModal() },
-      { label: "ファイルを保存", kbd: k("saveFile"), run: () => void this.saveActiveTab(false) },
-      { label: "名前を付けて保存", kbd: k("saveAs"), run: () => void this.saveActiveTab(true) },
-      { label: "ファイル内検索", kbd: k("toggleFind"), run: () => this.openFindBar(false) },
-      { label: "ファイル内置換", kbd: k("toggleReplace"), run: () => this.openFindBar(true) },
-      { label: "フォルダエクスプローラを開く", run: () => { this.sidebarMode = "files"; this.renderSidebar(); } },
-      { label: "並列 Grep パネルを開く", kbd: k("openGrep"), run: () => { this.sidebarMode = "grep"; this.renderSidebar(); } },
-      { label: "アウトラインパネルを開く", run: () => { this.sidebarMode = "outline"; this.renderSidebar(); } },
-      { label: "ブックマーク（栞）パネルを開く", run: () => { this.sidebarMode = "bookmarks"; this.renderSidebar(); } },
-      { label: "ブックマーク（栞）を設定 / 解除", kbd: k("toggleBookmark"), run: () => void this.executeCommand("toggleBookmark") },
-      { label: "次のブックマークへ移動", kbd: k("nextBookmark"), run: () => this.jumpBookmark("next") },
-      { label: "前のブックマークへ移動", kbd: k("prevBookmark"), run: () => this.jumpBookmark("prev") },
-      { label: "ブックマーク行だけを新規タブへ抽出", run: () => void this.extractBookmarkedLines() },
-      { label: "キーボードマクロパネルを開く", run: () => { this.sidebarMode = "macro"; this.renderSidebar(); } },
-      { label: "テキスト整形・連番・ベンチマークパネルを開く", run: () => { this.sidebarMode = "tools"; this.renderSidebar(); } },
-      { label: "矩形（ボックス）ペーストを実行", run: () => void this.pasteRectangularFromClipboard() },
-      { label: "連番を挿入...", run: () => this.openSequenceModal() },
-      { label: "行頭・行末へ文字列を一括挿入...", run: () => this.openPrefixSuffixModal() },
-      { label: "CSV / TSV を縦列揃え整形", run: () => void this.executeCommand("alignCsv") },
-      { label: "CSV / TSV テーブルビューを開く", kbd: k("openCsvView"), run: () => this.openCsvModal() },
-      { label: "Markdown リアルタイムプレビュー切替", run: () => this.toggleMdPreview() },
-      { label: "ログ自動追従（Tail モード）切替", run: () => this.toggleTailMode() },
-      { label: "JSON 整形 (Pretty Print)", run: () => this.runJsonTool("format") },
-      { label: "JSON 圧縮 (Minify)", run: () => this.runJsonTool("minify") },
-      { label: "JSON 構文チェック", run: () => this.runJsonTool("validate") },
-      { label: "エディタフォントを変更...", run: () => this.openFontModal() },
-      { label: "16進バイナリダンプ (Hex Viewer) を開く", kbd: k("openHex"), run: () => void this.openHexModal() },
-      { label: "Diff 差分比較を開く", kbd: k("openDiff"), run: () => void this.openDiffModal() },
-      { label: "指定行へジャンプ", kbd: k("gotoLine"), run: () => this.openGotoLineModal() },
-      { label: "キーバインド設定 / プリセット切替", run: () => this.openKeybindingsModal() },
-      { label: "不可視文字（全角スペース・改行等）の表示切替", run: () => void this.executeCommand("toggleInvisibles") },
-      { label: "行の折り返し切替（窓幅 / 指定桁 / なし）", kbd: k("toggleWrap"), run: () => this.toggleWrap() },
-      { label: "折り返しモード・指定桁数の詳細設定...", run: () => this.openWrapSettingsModal() },
-      { label: "集中（フォーカス）モード切替", kbd: k("toggleFocusMode"), run: () => this.toggleFocusMode() },
-      { label: "2ペイン画面分割の切替", run: () => this.toggleSplitPane() },
-      { label: "文字コードの変更・再読込", run: () => this.openEncodingModal() },
-      { label: "改行コードの変換 (CRLF / LF / CR)", run: () => this.openLineEndingModal() },
-      { label: "言語モード（シンタックスハイライト）の変更", run: () => this.openLanguageModal() },
-      { label: "テーマ切替（Midnight / Porcelain / Obsidian）", run: () => void this.executeCommand("cycleTheme") },
-      { label: "マクロ記録の開始 / 停止", run: () => void this.executeCommand("toggleMacroRec") },
-    ];
+    const commands: { label: string; kbd?: string; run: () => void }[] =
+      loc === "ja"
+        ? [
+            { label: "新規ファイルを作成", kbd: k("newTab"), run: () => void this.createNewTab() },
+            { label: "ファイルを開く", kbd: k("openFile"), run: () => void this.openFileFlow() },
+            { label: "最近開いたファイル履歴を開く", run: () => this.openRecentFilesModal() },
+            { label: "ファイルを保存", kbd: k("saveFile"), run: () => void this.saveActiveTab(false) },
+            { label: "名前を付けて保存", kbd: k("saveAs"), run: () => void this.saveActiveTab(true) },
+            { label: "ファイル内検索", kbd: k("toggleFind"), run: () => this.openFindBar(false) },
+            { label: "ファイル内置換", kbd: k("toggleReplace"), run: () => this.openFindBar(true) },
+            { label: "フォルダエクスプローラを開く", run: () => { this.sidebarMode = "files"; this.renderSidebar(); } },
+            { label: "並列 Grep パネルを開く", kbd: k("openGrep"), run: () => { this.sidebarMode = "grep"; this.renderSidebar(); } },
+            { label: "アウトラインパネルを開く", run: () => { this.sidebarMode = "outline"; this.renderSidebar(); } },
+            { label: "ブックマーク（栞）パネルを開く", run: () => { this.sidebarMode = "bookmarks"; this.renderSidebar(); } },
+            { label: "ブックマーク（栞）を設定 / 解除", kbd: k("toggleBookmark"), run: () => void this.executeCommand("toggleBookmark") },
+            { label: "次のブックマークへ移動", kbd: k("nextBookmark"), run: () => this.jumpBookmark("next") },
+            { label: "前のブックマークへ移動", kbd: k("prevBookmark"), run: () => this.jumpBookmark("prev") },
+            { label: "ブックマーク行だけを新規タブへ抽出", run: () => void this.extractBookmarkedLines() },
+            { label: "キーボードマクロパネルを開く", run: () => { this.sidebarMode = "macro"; this.renderSidebar(); } },
+            { label: "テキスト整形・連番・ベンチマークパネルを開く", run: () => { this.sidebarMode = "tools"; this.renderSidebar(); } },
+            { label: "矩形（ボックス）ペーストを実行", run: () => void this.pasteRectangularFromClipboard() },
+            { label: "連番を挿入...", run: () => this.openSequenceModal() },
+            { label: "行頭・行末へ文字列を一括挿入...", run: () => this.openPrefixSuffixModal() },
+            { label: "CSV / TSV を縦列揃え整形", run: () => void this.executeCommand("alignCsv") },
+            { label: "CSV / TSV テーブルビューを開く", kbd: k("openCsvView"), run: () => this.openCsvModal() },
+            { label: "Markdown リアルタイムプレビュー切替", run: () => this.toggleMdPreview() },
+            { label: "ログ自動追従（Tail モード）切替", run: () => this.toggleTailMode() },
+            { label: "JSON 整形 (Pretty Print)", run: () => this.runJsonTool("format") },
+            { label: "JSON 圧縮 (Minify)", run: () => this.runJsonTool("minify") },
+            { label: "JSON 構文チェック", run: () => this.runJsonTool("validate") },
+            { label: "エディタフォントを変更...", run: () => this.openFontModal() },
+            { label: "16進バイナリダンプ (Hex Viewer) を開く", kbd: k("openHex"), run: () => void this.openHexModal() },
+            { label: "Diff 差分比較を開く", kbd: k("openDiff"), run: () => void this.openDiffModal() },
+            { label: "指定行へジャンプ", kbd: k("gotoLine"), run: () => this.openGotoLineModal() },
+            { label: "キーバインド設定 / プリセット切替", run: () => this.openKeybindingsModal() },
+            { label: "不可視文字（全角スペース・改行等）の表示切替", run: () => void this.executeCommand("toggleInvisibles") },
+            { label: "行の折り返し切替（窓幅 / 指定桁 / なし）", kbd: k("toggleWrap"), run: () => this.toggleWrap() },
+            { label: "折り返しモード・指定桁数の詳細設定...", run: () => this.openWrapSettingsModal() },
+            { label: "集中（フォーカス）モード切替", kbd: k("toggleFocusMode"), run: () => this.toggleFocusMode() },
+            { label: "2ペイン画面分割の切替", run: () => this.toggleSplitPane() },
+            { label: "文字コードの変更・再読込", run: () => this.openEncodingModal() },
+            { label: "改行コードの変換 (CRLF / LF / CR)", run: () => this.openLineEndingModal() },
+            { label: "言語モード（シンタックスハイライト）の変更", run: () => this.openLanguageModal() },
+            { label: "テーマ切替（Midnight / Porcelain / Obsidian）", run: () => void this.executeCommand("cycleTheme") },
+            { label: "表示言語を変更 / Switch UI Language (JA / EN)...", run: () => this.openLanguageUiModal() },
+            { label: "マクロ記録の開始 / 停止", run: () => void this.executeCommand("toggleMacroRec") },
+          ]
+        : [
+            { label: "New File", kbd: k("newTab"), run: () => void this.createNewTab() },
+            { label: "Open File...", kbd: k("openFile"), run: () => void this.openFileFlow() },
+            { label: "Recent Files...", run: () => this.openRecentFilesModal() },
+            { label: "Save File", kbd: k("saveFile"), run: () => void this.saveActiveTab(false) },
+            { label: "Save As...", kbd: k("saveAs"), run: () => void this.saveActiveTab(true) },
+            { label: "Find in File", kbd: k("toggleFind"), run: () => this.openFindBar(false) },
+            { label: "Find & Replace", kbd: k("toggleReplace"), run: () => this.openFindBar(true) },
+            { label: "Open File Explorer", run: () => { this.sidebarMode = "files"; this.renderSidebar(); } },
+            { label: "Open Parallel Grep & Replace", kbd: k("openGrep"), run: () => { this.sidebarMode = "grep"; this.renderSidebar(); } },
+            { label: "Open Outline Panel", run: () => { this.sidebarMode = "outline"; this.renderSidebar(); } },
+            { label: "Open Bookmarks Panel", run: () => { this.sidebarMode = "bookmarks"; this.renderSidebar(); } },
+            { label: "Toggle Bookmark", kbd: k("toggleBookmark"), run: () => void this.executeCommand("toggleBookmark") },
+            { label: "Next Bookmark", kbd: k("nextBookmark"), run: () => this.jumpBookmark("next") },
+            { label: "Previous Bookmark", kbd: k("prevBookmark"), run: () => this.jumpBookmark("prev") },
+            { label: "Extract Bookmarked Lines", run: () => void this.extractBookmarkedLines() },
+            { label: "Open Keyboard Macros Panel", run: () => { this.sidebarMode = "macro"; this.renderSidebar(); } },
+            { label: "Open Transform & Benchmark Tools", run: () => { this.sidebarMode = "tools"; this.renderSidebar(); } },
+            { label: "Rectangular (Box) Paste", run: () => void this.pasteRectangularFromClipboard() },
+            { label: "Insert Sequence Numbers...", run: () => this.openSequenceModal() },
+            { label: "Add Line Prefix / Suffix...", run: () => this.openPrefixSuffixModal() },
+            { label: "Align CSV / TSV Columns", run: () => void this.executeCommand("alignCsv") },
+            { label: "Open CSV / TSV Table View", kbd: k("openCsvView"), run: () => this.openCsvModal() },
+            { label: "Toggle Markdown Live Preview", run: () => this.toggleMdPreview() },
+            { label: "Toggle Tail Mode (Auto-Reload)", run: () => this.toggleTailMode() },
+            { label: "Format JSON (Pretty Print)", run: () => this.runJsonTool("format") },
+            { label: "Minify JSON", run: () => this.runJsonTool("minify") },
+            { label: "Validate JSON Syntax", run: () => this.runJsonTool("validate") },
+            { label: "Change Font & Size...", run: () => this.openFontModal() },
+            { label: "Open Hex Binary Viewer", kbd: k("openHex"), run: () => void this.openHexModal() },
+            { label: "Diff Comparison", kbd: k("openDiff"), run: () => void this.openDiffModal() },
+            { label: "Go to Line...", kbd: k("gotoLine"), run: () => this.openGotoLineModal() },
+            { label: "Keybindings & Presets...", run: () => this.openKeybindingsModal() },
+            { label: "Toggle Invisible Characters", run: () => void this.executeCommand("toggleInvisibles") },
+            { label: "Cycle Word Wrap (Window / Column / Off)", kbd: k("toggleWrap"), run: () => this.toggleWrap() },
+            { label: "Word Wrap Settings...", run: () => this.openWrapSettingsModal() },
+            { label: "Toggle Focus Mode", kbd: k("toggleFocusMode"), run: () => this.toggleFocusMode() },
+            { label: "Toggle Split Pane", run: () => this.toggleSplitPane() },
+            { label: "Change / Reload Encoding...", run: () => this.openEncodingModal() },
+            { label: "Convert Line Ending (CRLF / LF / CR)", run: () => this.openLineEndingModal() },
+            { label: "Change Syntax Mode...", run: () => this.openLanguageModal() },
+            { label: "Cycle Theme (Midnight / Porcelain / Obsidian)", run: () => void this.executeCommand("cycleTheme") },
+            { label: "Switch UI Language / 表示言語 (English / 日本語)...", run: () => this.openLanguageUiModal() },
+            { label: "Start / Stop Macro Recording", run: () => void this.executeCommand("toggleMacroRec") },
+          ];
 
     this.showModal(
-      "コマンドパレット",
+      t(loc, "cmdPaletteTitleText"),
       `
-      <input type="text" class="yz-spotlight-input" id="cmd-filter" placeholder="コマンド名を入力して絞り込み..." />
+      <input type="text" class="yz-spotlight-input" id="cmd-filter" placeholder="${t(loc, "cmdPalettePlaceholder")}" />
       <div id="cmd-list" style="display:flex;flex-direction:column;gap:2px;"></div>
     `
     );
@@ -2262,6 +2358,7 @@ class NagiApp {
   // ==================== フォルダエクスプローラ ====================
 
   private async renderFilesSidebar(): Promise<void> {
+    const loc = this.getLocale();
     if (!this.workspaceRootDir) {
       const curPath = this.getActiveTab()?.path;
       if (curPath) {
@@ -2271,12 +2368,12 @@ class NagiApp {
 
     this.sidebarBodyEl.innerHTML = `
       <div class="yz-row">
-        <input type="text" class="yz-input" id="files-root-input" value="${escapeHtml(this.workspaceRootDir)}" placeholder="フォルダパスを入力..." />
-        <button class="yz-btn yz-btn-sm" id="files-pick-btn">開く</button>
+        <input type="text" class="yz-input" id="files-root-input" value="${escapeHtml(this.workspaceRootDir)}" placeholder="${t(loc, "filesRootPlaceholder")}" />
+        <button class="yz-btn yz-btn-sm" id="files-pick-btn">${t(loc, "filesOpenBtn")}</button>
       </div>
       <div class="yz-row">
-        <input type="text" class="yz-input" id="files-filter" placeholder="ファイル名で絞り込み..." />
-        <button class="yz-btn yz-btn-sm" id="files-up-btn" title="親フォルダへ">↑</button>
+        <input type="text" class="yz-input" id="files-filter" placeholder="${t(loc, "filesFilterPlaceholder")}" />
+        <button class="yz-btn yz-btn-sm" id="files-up-btn" title="${t(loc, "filesParentTitle")}">↑</button>
       </div>
       <div id="files-tree-list" style="display:flex;flex-direction:column;gap:2px;"></div>
     `;
@@ -2287,7 +2384,7 @@ class NagiApp {
 
     const loadRoot = async (dir: string) => {
       if (!dir) {
-        treeEl.innerHTML = `<div class="yz-empty-hint">「開く」からプロジェクトフォルダを選択するとツリー表示されます。</div>`;
+        treeEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "filesPickHint")}</div>`;
         return;
       }
       this.workspaceRootDir = dir;
@@ -2350,7 +2447,7 @@ class NagiApp {
       appendDir(this.workspaceRootDir, 0);
       treeEl.innerHTML = "";
       if (frag.childNodes.length === 0) {
-        treeEl.innerHTML = `<div class="yz-empty-hint">表示できるファイルがありません。</div>`;
+        treeEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "filesEmpty")}</div>`;
       } else {
         treeEl.appendChild(frag);
       }
@@ -2421,28 +2518,29 @@ class NagiApp {
   private renderBookmarksSidebar(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
     const lines = tab.content.split("\n");
     const sorted = [...tab.bookmarks].filter((n) => n >= 1 && n <= lines.length).sort((a, b) => a - b);
 
     this.sidebarBodyEl.innerHTML = `
       <div class="yz-row">
-        <button class="yz-btn yz-btn-sm yz-btn-accent" id="bm-toggle-cur" style="flex:1;">${icons.bookmark(13)} 現在行を設定 / 解除</button>
+        <button class="yz-btn yz-btn-sm yz-btn-accent" id="bm-toggle-cur" style="flex:1;">${icons.bookmark(13)} ${t(loc, "bmToggleCur")}</button>
       </div>
       <div class="yz-row">
-        <button class="yz-btn yz-btn-sm" id="bm-prev" style="flex:1;">${icons.arrowUp(12)} 前 (Shift+F2)</button>
-        <button class="yz-btn yz-btn-sm" id="bm-next" style="flex:1;">${icons.arrowDown(12)} 次 (F2)</button>
+        <button class="yz-btn yz-btn-sm" id="bm-prev" style="flex:1;">${icons.arrowUp(12)} ${t(loc, "bmPrev")}</button>
+        <button class="yz-btn yz-btn-sm" id="bm-next" style="flex:1;">${icons.arrowDown(12)} ${t(loc, "bmNext")}</button>
       </div>
       <div class="yz-row">
-        <button class="yz-btn yz-btn-sm" id="bm-extract" style="flex:1;" ${sorted.length === 0 ? "disabled" : ""}>栞行を新タブ抽出</button>
-        <button class="yz-btn yz-btn-sm yz-btn-danger" id="bm-delete" ${sorted.length === 0 ? "disabled" : ""}>栞行を削除</button>
+        <button class="yz-btn yz-btn-sm" id="bm-extract" style="flex:1;" ${sorted.length === 0 ? "disabled" : ""}>${t(loc, "bmExtract")}</button>
+        <button class="yz-btn yz-btn-sm yz-btn-danger" id="bm-delete" ${sorted.length === 0 ? "disabled" : ""}>${t(loc, "bmDelete")}</button>
       </div>
-      <div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">登録済み（${sorted.length} 件）</div>
+      <div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">${t(loc, "bmCount", { count: sorted.length })}</div>
       <div id="bm-list" style="display:flex;flex-direction:column;gap:2px;"></div>
     `;
 
     const listEl = document.getElementById("bm-list")!;
     if (sorted.length === 0) {
-      listEl.innerHTML = `<div class="yz-empty-hint">ガターをクリックするか Ctrl+F2 を押すと、その行にブックマークを付けられます。</div>`;
+      listEl.innerHTML = `<div class="yz-empty-hint">${t(loc, "bmEmpty")}</div>`;
     } else {
       const frag = document.createDocumentFragment();
       for (const ln of sorted) {
@@ -3322,14 +3420,15 @@ class NagiApp {
     }
   }
 
-  /** 右上ツール＆設定の Apple 調フロストガラス・プルダウンメニュー */
+  /** 右上ツール＆設定のフロストガラス・プルダウンメニュー */
   private showToolsPopover(rightX: number, topY: number): void {
     this.closeContextMenu();
     const tab = this.getActiveTab();
+    const loc = this.getLocale();
     const menu = document.createElement("div");
     menu.className = "yz-ctx-menu";
-    menu.style.minWidth = "248px";
-    menu.style.left = `${Math.max(10, Math.min(rightX - 248, window.innerWidth - 260))}px`;
+    menu.style.minWidth = "256px";
+    menu.style.left = `${Math.max(10, Math.min(rightX - 256, window.innerWidth - 268))}px`;
     menu.style.top = `${topY}px`;
 
     const addItem = (iconHtml: string, label: string, shortcut: string, onClick: () => void, active = false) => {
@@ -3353,41 +3452,49 @@ class NagiApp {
       menu.appendChild(s);
     };
 
-    addItem(icons.save(14), "名前を付けて保存...", this.keymap.getShortcut("saveAs"), () => void this.saveActiveTab(true));
-    addItem(icons.history(14), "最近開いたファイル...", "", () => this.openRecentFilesModal());
+    addItem(icons.save(14), t(loc, "menuSaveAs"), this.keymap.getShortcut("saveAs"), () => void this.saveActiveTab(true));
+    addItem(icons.history(14), t(loc, "menuRecent"), "", () => this.openRecentFilesModal());
     addSep();
-    addItem(icons.replace(14), "検索と置換", this.keymap.getShortcut("toggleReplace"), () => this.openFindBar(true));
-    addItem(icons.goto(14), "指定行へジャンプ...", this.keymap.getShortcut("gotoLine"), () => this.openGotoLineModal());
-    addItem(icons.diff(14), "Diff 差分比較", this.keymap.getShortcut("openDiff"), () => void this.openDiffModal());
-    addItem(icons.hex(14), "16進バイナリダンプ", this.keymap.getShortcut("openHex"), () => void this.openHexModal());
-    addItem(icons.table(14), "CSV / TSV テーブルビュー", this.keymap.getShortcut("openCsvView"), () => this.openCsvModal());
+    addItem(icons.replace(14), t(loc, "menuFindReplace"), this.keymap.getShortcut("toggleReplace"), () => this.openFindBar(true));
+    addItem(icons.goto(14), t(loc, "menuGoto"), this.keymap.getShortcut("gotoLine"), () => this.openGotoLineModal());
+    addItem(icons.diff(14), t(loc, "menuDiff"), this.keymap.getShortcut("openDiff"), () => void this.openDiffModal());
+    addItem(icons.hex(14), t(loc, "menuHex"), this.keymap.getShortcut("openHex"), () => void this.openHexModal());
+    addItem(icons.table(14), t(loc, "menuCsv"), this.keymap.getShortcut("openCsvView"), () => this.openCsvModal());
     addSep();
     addItem(
       icons.radio(14),
-      tab?.tailEnabled ? "Tail ログ自動追従: ON" : "Tail ログ自動追従",
+      tab?.tailEnabled ? t(loc, "menuTailOn") : t(loc, "menuTailOff"),
       "",
       () => this.toggleTailMode(),
       Boolean(tab?.tailEnabled)
     );
     addItem(
       this.macroEngine.isRecording() ? icons.stop(14) : icons.record(14),
-      this.macroEngine.isRecording() ? "マクロ記録を停止" : "マクロ記録を開始",
+      this.macroEngine.isRecording() ? t(loc, "menuMacroStop") : t(loc, "menuMacroStart"),
       "",
       () => void this.executeCommand("toggleMacroRec"),
       this.macroEngine.isRecording()
     );
     addSep();
-    addItem(icons.type(14), `フォント設定 (${this.settings.fontSize}px)...`, "", () => this.openFontModal());
+    addItem(icons.type(14), t(loc, "menuFont", { size: this.settings.fontSize }), "", () => this.openFontModal());
     addItem(
       icons.keyboard(14),
-      `キーバインド (${this.keymap.getPreset() === "classic" ? "クラシック" : "標準"})...`,
+      t(loc, "menuKeymap", {
+        preset: this.keymap.getPreset() === "classic" ? t(loc, "menuKeymapClassic") : t(loc, "menuKeymapStd"),
+      }),
       "",
       () => this.openKeybindingsModal()
     );
-    addItem(icons.wrap(14), "折り返し詳細設定...", "", () => this.openWrapSettingsModal());
+    addItem(icons.wrap(14), t(loc, "menuWrap"), "", () => this.openWrapSettingsModal());
+    addItem(
+      icons.sliders(14),
+      t(loc, "menuUiLang", { lang: loc === "ja" ? "日本語" : "English" }),
+      "",
+      () => this.openLanguageUiModal()
+    );
     addItem(
       icons.eye(14),
-      this.focusMode ? "集中モードを終了" : "集中（フォーカス）モード",
+      this.focusMode ? t(loc, "menuFocusExit") : t(loc, "menuFocusEnter"),
       this.keymap.getShortcut("toggleFocusMode"),
       () => this.toggleFocusMode(),
       this.focusMode
@@ -3395,6 +3502,85 @@ class NagiApp {
 
     document.body.appendChild(menu);
     this.ctxMenuEl = menu;
+  }
+
+  private openLanguageUiModal(): void {
+    const loc = this.getLocale();
+    const cur = this.settings.locale;
+    this.showModal(
+      t(loc, "uiLangModalTitle"),
+      `
+      <div style="font-size:12px;color:var(--text-secondary);margin-bottom:10px;">
+        ${t(loc, "uiLangModalDesc")}
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="yz-cmd-item ${cur === "auto" ? "selected" : ""}" data-ui-locale="auto">
+          <span>${t(loc, "uiLangAuto")}</span>
+          <span>${cur === "auto" ? t(loc, "uiLangCurrent") : ""}</span>
+        </button>
+        <button class="yz-cmd-item ${cur === "ja" ? "selected" : ""}" data-ui-locale="ja">
+          <span>${t(loc, "uiLangJa")}</span>
+          <span>${cur === "ja" ? t(loc, "uiLangCurrent") : ""}</span>
+        </button>
+        <button class="yz-cmd-item ${cur === "en" ? "selected" : ""}" data-ui-locale="en">
+          <span>${t(loc, "uiLangEn")}</span>
+          <span>${cur === "en" ? t(loc, "uiLangCurrent") : ""}</span>
+        </button>
+      </div>
+    `
+    );
+
+    this.modalHostEl.querySelectorAll<HTMLElement>("[data-ui-locale]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.uiLocale as UiLocale;
+        this.settings.locale = chosen;
+        this.saveSettings();
+        this.closeModal();
+
+        const nextLoc = this.getLocale();
+        // 未編集のウェルカムタブも新言語へ追従
+        const active = this.getActiveTab();
+        if (
+          active &&
+          !active.path &&
+          !active.dirty &&
+          (active.title === "ようこそ.md" || active.title === "Welcome.md")
+        ) {
+          const w = getWelcomeDoc(nextLoc);
+          active.title = w.title;
+          active.content = w.content;
+          active.savedContent = w.content;
+          active.totalLines = w.content.split("\n").length;
+          active.totalChars = w.content.length;
+        }
+
+        // UI をリロードなしで全面再描画
+        this.mainEditor?.destroy();
+        this.mainEditor = null;
+        this.largeViewer?.destroy();
+        this.largeViewer = null;
+        this.splitEditor?.destroy();
+        this.splitEditor = null;
+
+        this.renderShell();
+        this.applySidebarWidth();
+        this.mountActiveTab();
+        if (this.mdPreviewEnabled) {
+          this.secondaryPaneEl.classList.remove("hidden");
+          document.getElementById("secondary-tab-select")?.classList.add("hidden");
+          this.refreshMdPreview();
+        } else if (this.splitEnabled) {
+          this.secondaryPaneEl.classList.remove("hidden");
+          this.mountSecondaryPane();
+        }
+        this.renderTabs();
+        this.renderSidebar();
+        this.renderStatusBar();
+        this.updateToolbarStates();
+        this.updateExternalBanner();
+        this.toast(t(nextLoc, "uiLangSwitchedToast"));
+      });
+    });
   }
 
   private showTabContextMenu(tab: DocumentTab, x: number, y: number): void {

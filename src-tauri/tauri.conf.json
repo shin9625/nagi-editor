@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Nagi Editor",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "identifier": "dev.nagieditor.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -31,8 +31,8 @@
     "publisher": "shin9625 (Nagi Editor)",
     "copyright": "Copyright (c) 2026 shin9625",
     "category": "DeveloperTool",
-    "shortDescription": "Rust + Tauri v2 製 超軽量・超高速・高機能日本語テキストエディタ",
-    "longDescription": "Nagi Editor は、Rust 製の Rope 巨大ファイルエンジン・日本語文字コード自動判別・並列 Grep・ブックマーク・CSV 縦列揃え・16進ダンプ・Markdown プレビューを備えた超軽量テキストエディタです。",
+    "shortDescription": "Ultra-lightweight, fast text editor built with Rust + Tauri v2",
+    "longDescription": "Nagi Editor is an ultra-lightweight, high-performance text editor featuring a zero-copy mmap engine for multi-GB files, automatic Japanese/UTF-8 encoding detection, parallel folder Grep, CSV alignment, Hex viewer, and live Markdown preview.",
     "icon": [
       "icons/icon.png",
       "icons/icon.ico"
@@ -45,8 +45,8 @@
       },
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["Japanese", "English"],
-        "displayLanguageSelector": false
+        "languages": ["English", "Japanese"],
+        "displayLanguageSelector": true
       }
     }
   }

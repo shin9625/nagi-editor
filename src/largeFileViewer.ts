@@ -1,23 +1,27 @@
 import { backend } from "./backend";
+import { t, type ResolvedLocale } from "./i18n";
 import { icons } from "./icons";
 import type { BufferSearchMatch, LineEnding } from "./types";
 
 const ROW_HEIGHT = 24;
 const OVERSCAN = 15;
+// ブラウザの CSS 最大要素高さ制限（約 3,355万px）を超えて 5GB〜数億行でも壊れない仮想高さ上限
+const MAX_SCROLL_HEIGHT = 10_000_000;
 
 export interface LargeFileViewerOptions {
   bufferId: string;
   totalLines: number;
   showInvisibles: boolean;
   lineEnding: LineEnding;
+  locale: ResolvedLocale;
   onLineEdited: (lineIdx: number, newTotalChars: number) => void;
   onCursorMove: (line: number) => void;
 }
 
 /**
- * 2MB超〜数GB級の巨大ファイル専用 仮想スクロールエディタ
- * Rust の ropey::Rope から画面内の約60〜80行だけをリアルタイム取得して描画するため、
- * 数百万行でもメモリ増加ほぼゼロ＆60fpsの爆速スクロールを実現する。
+ * 2MB超〜5GB・数十GB級の巨大ファイル専用 仮想スクロールエディタ
+ * Rust のゼロコピー Mmap + スパース行索引から画面内の数十行だけをリアルタイム取得して描画し、
+ * 数億行規模でも CSS 高さ上限に引っかからず滑らかにスクロールできる。
  */
 export class LargeFileViewer {
   private root: HTMLElement;
@@ -33,9 +37,11 @@ export class LargeFileViewer {
   private totalLines: number;
   private showInvisibles: boolean;
   private lineEnding: LineEnding;
+  private locale: ResolvedLocale;
   private activeLine = 0; // 0-based
   private lastRenderStart = -1;
   private lastRenderCount = -1;
+  private lastScrollTop = -1;
   private cache = new Map<number, string>();
   private rafPending = false;
   private editingLine: number | null = null;
@@ -45,6 +51,7 @@ export class LargeFileViewer {
     this.totalLines = opts.totalLines;
     this.showInvisibles = opts.showInvisibles;
     this.lineEnding = opts.lineEnding;
+    this.locale = opts.locale;
 
     this.root = document.createElement("div");
     this.root.className = "yz-large-root";
@@ -52,21 +59,26 @@ export class LargeFileViewer {
     this.banner = document.createElement("div");
     this.banner.className = "yz-large-banner";
     this.banner.innerHTML = `
-      <span class="yz-large-badge">${icons.zap(12)} Rope 仮想エンジン</span>
-      <span class="yz-large-info">総行数: <strong>${this.totalLines.toLocaleString()} 行</strong> — 可視行のみ描画中（ダブルクリックでインライン編集）</span>
+      <span class="yz-large-badge">${icons.zap(12)} ${t(this.locale, "lfBadge")}</span>
+      <span class="yz-large-info">${t(this.locale, "lfInfo", {
+        lines: this.totalLines.toLocaleString(),
+      })}</span>
       <div class="yz-large-search-inline">
-        <input type="text" class="yz-input yz-large-query" placeholder="全行高速正規表現検索 (Enter)..." />
-        <label class="yz-check-label"><input type="checkbox" class="yz-large-regex" /> 正規表現</label>
-        <button class="yz-btn yz-btn-sm yz-large-search-btn">検索</button>
+        <input type="text" class="yz-input yz-large-query" placeholder="${t(this.locale, "lfQueryPlaceholder")}" />
+        <label class="yz-check-label"><input type="checkbox" class="yz-large-regex" /> ${t(this.locale, "lfRegex")}</label>
+        <button class="yz-btn yz-btn-sm yz-large-search-btn">${t(this.locale, "lfSearchBtn")}</button>
       </div>
     `;
 
     this.scroller = document.createElement("div");
     this.scroller.className = "yz-large-scroller";
 
+    const rawHeight = Math.max(1, this.totalLines) * ROW_HEIGHT;
+    const virtualHeight = Math.min(rawHeight, MAX_SCROLL_HEIGHT);
+
     this.spacer = document.createElement("div");
     this.spacer.className = "yz-large-spacer";
-    this.spacer.style.height = `${Math.max(1, this.totalLines) * ROW_HEIGHT}px`;
+    this.spacer.style.height = `${virtualHeight}px`;
 
     this.viewport = document.createElement("div");
     this.viewport.className = "yz-large-viewport";
@@ -78,7 +90,7 @@ export class LargeFileViewer {
     this.searchPanel.innerHTML = `
       <div class="yz-large-results-header">
         <span class="yz-large-results-meta"></span>
-        <button class="yz-icon-btn yz-large-close-res" style="width:22px;height:22px;" title="閉じる">${icons.x(12)}</button>
+        <button class="yz-icon-btn yz-large-close-res" style="width:22px;height:22px;" title="${t(this.locale, "closeTitle")}">${icons.x(12)}</button>
       </div>
       <div class="yz-large-results-list"></div>
     `;
@@ -111,16 +123,18 @@ export class LargeFileViewer {
       const q = queryInput.value.trim();
       if (!q) return;
       this.searchPanel.classList.remove("hidden");
-      this.searchMetaEl.textContent = "Rust エンジンで全行検索中...";
+      this.searchMetaEl.textContent = t(this.locale, "lfSearching");
       this.searchResultsEl.innerHTML = "";
       try {
         const res = await backend.searchInBuffer(this.bufferId, q, regexCheck.checked, false, 1000);
-        this.searchMetaEl.textContent = `検索結果: ${res.totalMatches.toLocaleString()} 件 (${res.elapsedMs} ms)${
-          res.truncated ? " ※先頭 1,000 件を表示" : ""
-        }`;
+        this.searchMetaEl.textContent =
+          t(this.locale, "lfResultsMeta", {
+            total: res.totalMatches.toLocaleString(),
+            ms: res.elapsedMs,
+          }) + (res.truncated ? t(this.locale, "lfTruncated") : "");
         this.renderSearchHits(res.matches);
       } catch (err) {
-        this.searchMetaEl.textContent = `エラー: ${String(err)}`;
+        this.searchMetaEl.textContent = `Error: ${String(err)}`;
       }
     };
 
@@ -135,7 +149,7 @@ export class LargeFileViewer {
     if (matches.length === 0) {
       const empty = document.createElement("div");
       empty.className = "yz-empty-hint";
-      empty.textContent = "一致する行が見つかりませんでした。";
+      empty.textContent = t(this.locale, "lfNoMatch");
       frag.appendChild(empty);
     } else {
       for (const m of matches) {
@@ -161,8 +175,19 @@ export class LargeFileViewer {
     const idx = Math.max(0, Math.min(this.totalLines - 1, lineNumber - 1));
     this.activeLine = idx;
     this.opts.onCursorMove(idx + 1);
-    const targetTop = Math.max(0, idx * ROW_HEIGHT - this.scroller.clientHeight / 2);
-    this.scroller.scrollTop = targetTop;
+
+    const rawHeight = Math.max(1, this.totalLines) * ROW_HEIGHT;
+    const height = this.scroller.clientHeight || 600;
+    if (rawHeight <= MAX_SCROLL_HEIGHT) {
+      const targetTop = Math.max(0, idx * ROW_HEIGHT - height / 2);
+      this.scroller.scrollTop = targetTop;
+    } else {
+      const visibleCount = Math.ceil(height / ROW_HEIGHT);
+      const maxStartLine = Math.max(1, this.totalLines - visibleCount);
+      const maxScrollTop = Math.max(1, MAX_SCROLL_HEIGHT - height);
+      const targetStart = Math.max(0, Math.min(maxStartLine, idx - Math.floor(visibleCount / 2)));
+      this.scroller.scrollTop = (targetStart / maxStartLine) * maxScrollTop;
+    }
     this.scheduleRender(true);
   }
 
@@ -178,15 +203,39 @@ export class LargeFileViewer {
   private async renderViewport(force: boolean): Promise<void> {
     const scrollTop = this.scroller.scrollTop;
     const height = this.scroller.clientHeight || 600;
-    const startLine = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
-    const visibleCount = Math.ceil(height / ROW_HEIGHT) + OVERSCAN * 2;
-    const count = Math.min(visibleCount, Math.max(0, this.totalLines - startLine));
+    const rawHeight = Math.max(1, this.totalLines) * ROW_HEIGHT;
+    const isScaled = rawHeight > MAX_SCROLL_HEIGHT;
 
-    if (!force && startLine === this.lastRenderStart && count === this.lastRenderCount) {
+    let startLine: number;
+    let count: number;
+    let viewportOffsetPx: number;
+
+    if (!isScaled) {
+      startLine = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+      const visibleCount = Math.ceil(height / ROW_HEIGHT) + OVERSCAN * 2;
+      count = Math.min(visibleCount, Math.max(0, this.totalLines - startLine));
+      viewportOffsetPx = startLine * ROW_HEIGHT;
+    } else {
+      const visibleCount = Math.ceil(height / ROW_HEIGHT) + 4;
+      const maxScrollTop = Math.max(1, MAX_SCROLL_HEIGHT - height);
+      const ratio = Math.min(1, Math.max(0, scrollTop / maxScrollTop));
+      const maxStartLine = Math.max(0, this.totalLines - visibleCount);
+      startLine = Math.floor(ratio * maxStartLine);
+      count = Math.min(visibleCount, Math.max(0, this.totalLines - startLine));
+      viewportOffsetPx = scrollTop;
+    }
+
+    if (
+      !force &&
+      startLine === this.lastRenderStart &&
+      count === this.lastRenderCount &&
+      (!isScaled || Math.abs(scrollTop - this.lastScrollTop) < 1)
+    ) {
       return;
     }
     this.lastRenderStart = startLine;
     this.lastRenderCount = count;
+    this.lastScrollTop = scrollTop;
 
     // キャッシュ未取得行がある場合のみ Rust バックエンドから取得
     let needFetch = false;
@@ -198,14 +247,13 @@ export class LargeFileViewer {
     }
     if (needFetch) {
       const fetched = await backend.getLines(this.bufferId, startLine, count);
-      // メモリ肥大防止: キャッシュ上限 4000 行
       if (this.cache.size > 4000) this.cache.clear();
       for (let i = 0; i < fetched.length; i++) {
         this.cache.set(startLine + i, fetched[i]);
       }
     }
 
-    this.viewport.style.transform = `translateY(${startLine * ROW_HEIGHT}px)`;
+    this.viewport.style.transform = `translateY(${viewportOffsetPx}px)`;
     const frag = document.createDocumentFragment();
     const eolSym = this.lineEnding === "CRLF" ? "↵" : this.lineEnding === "CR" ? "←" : "↓";
 

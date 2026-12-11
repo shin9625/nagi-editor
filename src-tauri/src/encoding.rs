@@ -47,7 +47,7 @@ impl TextEncoding {
         }
     }
 
-    fn to_encoding_rs(&self) -> &'static Encoding {
+    pub fn to_encoding_rs(&self) -> &'static Encoding {
         match self {
             TextEncoding::Utf8 | TextEncoding::Utf8Bom => UTF_8,
             TextEncoding::ShiftJis => SHIFT_JIS,
@@ -55,6 +55,41 @@ impl TextEncoding {
             TextEncoding::Utf16Le => UTF_16LE,
             TextEncoding::Utf16Be => UTF_16BE,
             TextEncoding::Iso2022Jp => ISO_2022_JP,
+        }
+    }
+
+    pub fn bom_bytes(&self) -> &'static [u8] {
+        match self {
+            TextEncoding::Utf8Bom => &[0xEF, 0xBB, 0xBF],
+            TextEncoding::Utf16Le => &[0xFF, 0xFE],
+            TextEncoding::Utf16Be => &[0xFE, 0xFF],
+            _ => &[],
+        }
+    }
+}
+
+/// BOM を付与せずに単一テキストをエンコード（ストリーミング保存用）
+pub fn encode_fragment_no_bom(text: &str, encoding: TextEncoding) -> Vec<u8> {
+    match encoding {
+        TextEncoding::Utf8 | TextEncoding::Utf8Bom => text.as_bytes().to_vec(),
+        TextEncoding::Utf16Le => {
+            let mut out = Vec::with_capacity(text.len() * 2);
+            for u in text.encode_utf16() {
+                out.extend_from_slice(&u.to_le_bytes());
+            }
+            out
+        }
+        TextEncoding::Utf16Be => {
+            let mut out = Vec::with_capacity(text.len() * 2);
+            for u in text.encode_utf16() {
+                out.extend_from_slice(&u.to_be_bytes());
+            }
+            out
+        }
+        _ => {
+            let enc = encoding.to_encoding_rs();
+            let (cow, _, _) = enc.encode(text);
+            cow.into_owned()
         }
     }
 }
