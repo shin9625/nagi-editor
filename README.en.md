@@ -70,11 +70,11 @@ Every official binary is built automatically on GitHub Actions from this public 
 
 1. **GitHub SLSA Build Provenance Attestation**:
    ```powershell
-   gh attestation verify .\nagi-editor-v0.5.1-windows-x64-portable.zip --repo shin9625/nagi-editor
+   gh attestation verify .\nagi-editor-v0.5.2-windows-x64-portable.zip --repo shin9625/nagi-editor
    ```
 2. **SHA-256 Checksum** (compare with `SHA256SUMS.txt` in the release assets):
    ```powershell
-   Get-FileHash .\nagi-editor-v0.5.1-windows-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\nagi-editor-v0.5.2-windows-x64-portable.zip -Algorithm SHA256
    ```
 3. **Build from Source**: Follow the build steps below to compile `.exe` directly on your own machine.
 

@@ -178,6 +178,9 @@ jobs:
             Select-Object -First 1
           if ($dll) { Copy-Item $dll.FullName "$stage/" }
           Copy-Item "README.md" "$stage/"
+          if (Test-Path "README.en.md") {
+            Copy-Item "README.en.md" "$stage/"
+          }
           Copy-Item "LICENSE" "$stage/"
           if (Test-Path "CODE_SIGNING_POLICY.md") {
             Copy-Item "CODE_SIGNING_POLICY.md" "$stage/"
@@ -225,43 +228,56 @@ jobs:
           $lines = @(
             "## Nagi Editor $tag",
             "",
-            "**Rust + Tauri v2** 製の超軽量・超高速・高機能日本語テキストエディタです。",
+            "**English** | 日本語 (below)",
             "",
-            "### ダウンロード（Windows x64）",
-            "- **インストーラ版 (``nagi-editor-$tag-windows-x64-setup.exe``)**: 管理者権限不要でインストール・スタートメニュー登録まで自動完了します。",
-            "- **ポータブル版 (``nagi-editor-$tag-windows-x64-portable.zip``)**: 展開して ``nagi-editor.exe`` をダブルクリックするだけですぐに使えます。",
+            "A calm, ultra-lightweight (~5 MB), high-performance text editor for Windows built with **Rust + Tauri v2 + CodeMirror 6**.  ",
+            "**Rust + Tauri v2** 製の超軽量・超高速・高機能テキストエディタ（Windows x64 / 5GB+ ゼロコピー `mmap` エンジン・日英 UI 対応）。",
             "",
-            "### セキュリティ・検証情報"
+            "---",
+            "",
+            "### Download (Windows x64)",
+            "- **Installer (``nagi-editor-$tag-windows-x64-setup.exe``)**: Recommended. Installs without administrator privileges, includes English/Japanese language selector & Start Menu shortcut.",
+            "- **Portable ZIP (``nagi-editor-$tag-windows-x64-portable.zip``)**: Extract and run ``nagi-editor.exe`` directly with zero installation.",
+            "",
+            "### Security & Verification",
+            "*(日本語での案内は下部にあります)*"
           )
 
           if ($signed) {
             $lines += @(
-              "コード署名済み (Authenticode) の正規ビルドです。"
+              "All binaries are Authenticode-signed official builds."
             )
           } else {
             $lines += @(
               "> [!IMPORTANT]",
+              "> **Windows SmartScreen Warning on First Launch (Unsigned Open-Source Build)**",
+              "> Because this free, independent open-source software does not currently use a paid commercial code-signing certificate, Windows Defender SmartScreen displays **""Windows protected your PC""** on first launch (this is not a malware detection).",
+              "> To run: click **""More info""** → **""Run anyway""**.",
+              ">",
               "> **未署名ビルドのため、初回起動時に Windows SmartScreen の警告画面が表示されます**",
-              "> 個人開発の無料オープンソースのため現時点ではデジタル署名を付与していません（ウイルス検知ではありません）。",
-              "> 警告が表示された場合は、**「詳細情報」→「実行」** の順にクリックして起動してください。",
+              "> 個人開発の無料オープンソースのため現時点では有料のデジタル署名を付与していません（ウイルス検知ではありません）。警告が出たら **「詳細情報」→「実行」** の順にクリックして起動してください。",
               "",
-              "すべての配布バイナリは公開ソースコードから GitHub Actions 上で自動ビルドされており、以下の SHA-256 チェックサムおよび GitHub SLSA Attestation により改ざんがないことを確認できます。"
+              "All binaries are built automatically from public source code via GitHub Actions and can be verified with the SHA-256 checksums and GitHub SLSA Attestation below."
             )
           }
 
           $lines += @(
             "",
-            "#### SHA-256 チェックサム",
+            "### ダウンロード（Windows x64 / 日本語）",
+            "- **インストーラ版 (``nagi-editor-$tag-windows-x64-setup.exe``)**: 管理者権限不要。English / 日本語の言語選択・スタートメニュー登録に対応しています。",
+            "- **ポータブル版 (``nagi-editor-$tag-windows-x64-portable.zip``)**: 展開して ``nagi-editor.exe`` を実行するだけですぐに使えます。",
+            "",
+            "#### SHA-256 Checksums / チェックサム",
             '```text',
             $sums,
             '```',
             "",
-            "PowerShell でのハッシュ検証:",
+            "Verify SHA-256 in PowerShell / PowerShell でのハッシュ検証:",
             '```powershell',
             "Get-FileHash .\nagi-editor-$tag-windows-x64-portable.zip -Algorithm SHA256",
             '```',
             "",
-            "GitHub CLI での公式ビルド来歴検証（SLSA Attestation）:",
+            "Verify GitHub SLSA Build Provenance / 公式ビルド来歴検証:",
             '```powershell',
             "gh attestation verify .\nagi-editor-$tag-windows-x64-portable.zip --repo $repo",
             '```'
