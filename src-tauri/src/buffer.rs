@@ -584,12 +584,24 @@ impl BufferManager {
                 let full_text = rope.to_string();
                 let encoded_bytes = encode_text(&full_text, encoding, line_ending);
 
-                let mut file = File::create(&target_path)
-                    .map_err(|e| format!("保存用ファイルの作成に失敗しました: {e}"))?;
-                file.write_all(&encoded_bytes)
-                    .map_err(|e| format!("ファイルの書き込みに失敗しました: {e}"))?;
-                file.sync_all()
-                    .map_err(|e| format!("ファイルのフラッシュに失敗しました: {e}"))?;
+                let tmp_path = build_temp_path(&target_path);
+                let write_res = (|| -> Result<(), String> {
+                    let mut file = File::create(&tmp_path)
+                        .map_err(|e| format!("一時ファイルの作成に失敗しました: {e}"))?;
+                    file.write_all(&encoded_bytes)
+                        .map_err(|e| format!("ファイルの書き込みに失敗しました: {e}"))?;
+                    file.sync_all()
+                        .map_err(|e| format!("ファイルのフラッシュに失敗しました: {e}"))?;
+                    Ok(())
+                })();
+                if let Err(err) = write_res {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(err);
+                }
+                if let Err(err) = replace_file_with_temp(&tmp_path, &target_path) {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(err);
+                }
 
                 let written = encoded_bytes.len() as u64;
                 buf.path = Some(target_path);
@@ -910,19 +922,64 @@ fn build_sparse_line_index(
         pos = aligned_end;
     }
 
-    // パス1: 各チャンク内の改行数とチェックポイント候補オフセットを並列算出せず、
-    // まず各チャンクの改行位置（あるいは改行数）を集計して正確な開始行番号を確定する
-    let chunk_newline_offsets: Vec<Vec<u64>> = ranges
+    // パス1: 各16MBチャンク内の改行数だけを並列カウント（メモリ消費ほぼ0）
+    let chunk_newline_counts: Vec<usize> = ranges
         .par_iter()
         .map(|&(start, end)| {
-            let mut offsets = Vec::new();
+            let slice = &data[start..end];
+            if is_utf16_le {
+                let target_lo = if is_cr_only { b'\r' } else { b'\n' };
+                let mut count = 0usize;
+                let mut i = 0;
+                while i + 1 < slice.len() {
+                    if slice[i + 1] == 0 && slice[i] == target_lo {
+                        count += 1;
+                    }
+                    i += 2;
+                }
+                count
+            } else if is_utf16_be {
+                let target_lo = if is_cr_only { b'\r' } else { b'\n' };
+                let mut count = 0usize;
+                let mut i = 0;
+                while i + 1 < slice.len() {
+                    if slice[i] == 0 && slice[i + 1] == target_lo {
+                        count += 1;
+                    }
+                    i += 2;
+                }
+                count
+            } else {
+                let target = if is_cr_only { b'\r' } else { b'\n' };
+                slice.iter().filter(|&&b| b == target).count()
+            }
+        })
+        .collect();
+
+    let mut chunk_start_newlines = Vec::with_capacity(ranges.len());
+    let mut total_newlines = 0usize;
+    for count in chunk_newline_counts {
+        chunk_start_newlines.push(total_newlines);
+        total_newlines += count;
+    }
+
+    // パス2: スパース索引のチェックポイントに該当するオフセットだけを並列収集
+    let chunk_checkpoints: Vec<Vec<u64>> = ranges
+        .par_iter()
+        .zip(chunk_start_newlines.par_iter())
+        .map(|(&(start, end), &start_nl)| {
+            let mut cps = Vec::new();
+            let mut line_no = start_nl;
             let slice = &data[start..end];
             if is_utf16_le {
                 let target_lo = if is_cr_only { b'\r' } else { b'\n' };
                 let mut i = 0;
                 while i + 1 < slice.len() {
                     if slice[i + 1] == 0 && slice[i] == target_lo {
-                        offsets.push((start + i + 2) as u64);
+                        line_no += 1;
+                        if line_no % SPARSE_STRIDE == 0 {
+                            cps.push((start + i + 2) as u64);
+                        }
                     }
                     i += 2;
                 }
@@ -931,7 +988,10 @@ fn build_sparse_line_index(
                 let mut i = 0;
                 while i + 1 < slice.len() {
                     if slice[i] == 0 && slice[i + 1] == target_lo {
-                        offsets.push((start + i + 2) as u64);
+                        line_no += 1;
+                        if line_no % SPARSE_STRIDE == 0 {
+                            cps.push((start + i + 2) as u64);
+                        }
                     }
                     i += 2;
                 }
@@ -939,27 +999,22 @@ fn build_sparse_line_index(
                 let target = if is_cr_only { b'\r' } else { b'\n' };
                 for (i, &b) in slice.iter().enumerate() {
                     if b == target {
-                        offsets.push((start + i + 1) as u64);
+                        line_no += 1;
+                        if line_no % SPARSE_STRIDE == 0 {
+                            cps.push((start + i + 1) as u64);
+                        }
                     }
                 }
             }
-            offsets
+            cps
         })
         .collect();
 
-    let total_newlines: usize = chunk_newline_offsets.iter().map(|v| v.len()).sum();
     let total_lines = total_newlines + 1;
     let mut line_index = Vec::with_capacity(total_lines / SPARSE_STRIDE + 1);
     line_index.push(bom_offset as u64);
-
-    let mut line_no = 0usize;
-    for offsets in chunk_newline_offsets {
-        for next_line_offset in offsets {
-            line_no += 1;
-            if line_no % SPARSE_STRIDE == 0 {
-                line_index.push(next_line_offset);
-            }
-        }
+    for cps in chunk_checkpoints {
+        line_index.extend(cps);
     }
 
     (line_index, total_lines)
@@ -1046,6 +1101,16 @@ fn build_temp_path(target: &Path) -> PathBuf {
     target.with_file_name(format!("{file_name}.nagi_tmp_{pid}_{seq}"))
 }
 
+fn build_backup_path(target: &Path) -> PathBuf {
+    let pid = std::process::id();
+    let seq = NEXT_BUFFER_ID.fetch_add(1, Ordering::Relaxed);
+    let file_name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "nagi_save".to_string());
+    target.with_file_name(format!("{file_name}.nagi_bak_{pid}_{seq}"))
+}
+
 fn paths_equal(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(ca), Ok(cb)) => ca == cb,
@@ -1054,12 +1119,26 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
 }
 
 fn replace_file_with_temp(tmp: &Path, target: &Path) -> Result<(), String> {
-    if target.exists() {
-        fs::remove_file(target)
-            .map_err(|e| format!("既存ファイルの置換準備に失敗しました: {e}"))?;
+    if !target.exists() {
+        return fs::rename(tmp, target)
+            .map_err(|e| format!("一時ファイルからの保存確定に失敗しました: {e}"));
     }
-    fs::rename(tmp, target)
-        .map_err(|e| format!("一時ファイルからの保存確定に失敗しました: {e}"))
+
+    // 元ファイルを即削除せず一時バックアップへ退避してから置換（失敗時は自動ロールバック）
+    let bak = build_backup_path(target);
+    fs::rename(target, &bak)
+        .map_err(|e| format!("既存ファイルのバックアップ退避に失敗しました: {e}"))?;
+
+    match fs::rename(tmp, target) {
+        Ok(()) => {
+            let _ = fs::remove_file(&bak);
+            Ok(())
+        }
+        Err(e) => {
+            let _ = fs::rename(&bak, target);
+            Err(format!("一時ファイルからの保存確定に失敗しました: {e}"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1187,5 +1266,79 @@ mod tests {
         let saved_raw = fs::read_to_string(&path).unwrap();
         assert!(saved_raw.contains("row-2500: CRITICAL_EDITED_EVENT\r\n"));
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sparse_index_exact_stride_and_empty_and_utf16() {
+        // 1. 空ファイルは total_lines = 1
+        let empty_path = temp_test_path("empty_file.txt");
+        fs::write(&empty_path, b"").unwrap();
+        let f_empty = File::open(&empty_path).unwrap();
+        // 空ファイルは Mmap を作らず open_file 経由の Rope 動作と整合するか確認
+        drop(f_empty);
+        let mgr = BufferManager::default();
+        let empty_res = mgr
+            .open_file(&empty_path.to_string_lossy(), None)
+            .unwrap();
+        assert_eq!(empty_res.total_lines, 1);
+        mgr.close_buffer(&empty_res.buffer_id).unwrap();
+        let _ = fs::remove_file(&empty_path);
+
+        // 2. ちょうど 1024 行（SPARSE_STRIDE 境界）と UTF-16LE
+        let mut u16_src = String::new();
+        for i in 0..1024 {
+            u16_src.push_str(&format!("u16-row-{i:04}: 凪テスト\n"));
+        }
+        let u16_bytes = encode_text(&u16_src, TextEncoding::Utf16Le, LineEnding::Lf);
+        let u16_path = temp_test_path("exact_1024_u16le.txt");
+        fs::write(&u16_path, &u16_bytes).unwrap();
+        let f_u16 = File::open(&u16_path).unwrap();
+        let mmap_u16 = unsafe { Mmap::map(&f_u16).unwrap() };
+        let mb_u16 = MappedBuffer::from_mmap(mmap_u16, TextEncoding::Utf16Le, LineEnding::Lf);
+        assert_eq!(mb_u16.total_lines, 1025);
+        assert_eq!(mb_u16.line_index.len(), 2); // 0 と 1024
+        let slice = mb_u16.extract_lines(1023, 2, TextEncoding::Utf16Le);
+        assert_eq!(slice[0], "u16-row-1023: 凪テスト");
+        assert_eq!(slice[1], "");
+        drop(mb_u16);
+        drop(f_u16);
+        let _ = fs::remove_file(&u16_path);
+    }
+
+    #[test]
+    fn rope_save_file_uses_safe_temp_replacement() {
+        let test_dir = std::env::temp_dir().join(format!("nagi_rope_save_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).unwrap();
+        let target = test_dir.join("notes.txt");
+        let target_str = target.to_string_lossy().into_owned();
+
+        let mgr = BufferManager::default();
+        let buf_id = mgr.create_empty_buffer().unwrap();
+        mgr.sync_content(&buf_id, "初期テキスト\n2行目").unwrap();
+        mgr.save_file(&buf_id, &target_str, None, TextEncoding::Utf8, LineEnding::Crlf)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "初期テキスト\r\n2行目");
+
+        // 同一ファイルへの上書き保存後も一時ファイル・バックアップが残らないこと
+        mgr.save_file(
+            &buf_id,
+            &target_str,
+            Some("更新テキスト\n最終行"),
+            TextEncoding::Utf8,
+            LineEnding::Lf,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "更新テキスト\n最終行");
+
+        let leftovers: Vec<String> = fs::read_dir(&test_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec!["notes.txt".to_string()]);
+
+        mgr.close_buffer(&buf_id).unwrap();
+        let _ = fs::remove_dir_all(&test_dir);
     }
 }

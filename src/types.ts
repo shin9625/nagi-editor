@@ -251,6 +251,13 @@ export const LANGUAGE_LABELS: Record<LanguageId, string> = {
   toml: "TOML / INI",
 };
 
+export function getLanguageLabel(lang: LanguageId, locale: "ja" | "en"): string {
+  if (lang === "plaintext" && locale === "en") {
+    return "Plain Text";
+  }
+  return LANGUAGE_LABELS[lang];
+}
+
 export function detectLanguageFromFileName(fileName: string): LanguageId {
   const lower = fileName.toLowerCase();
   const ext = lower.includes(".") ? lower.split(".").pop() ?? "" : "";

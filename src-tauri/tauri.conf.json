@@ -46,7 +46,8 @@
       "nsis": {
         "installMode": "currentUser",
         "languages": ["English", "Japanese"],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": true,
+        "installerHooks": "nsis/hooks.nsh"
       }
     }
   }

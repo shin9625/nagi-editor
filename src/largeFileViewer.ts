@@ -16,6 +16,7 @@ export interface LargeFileViewerOptions {
   locale: ResolvedLocale;
   onLineEdited: (lineIdx: number, newTotalChars: number) => void;
   onCursorMove: (line: number) => void;
+  onCopyNotice?: (lineCount: number) => void;
 }
 
 /**
@@ -44,7 +45,11 @@ export class LargeFileViewer {
   private lastScrollTop = -1;
   private cache = new Map<number, string>();
   private rafPending = false;
+  private renderSeq = 0;
   private editingLine: number | null = null;
+  private selectionAnchor: number | null = null;
+  private selectionStart = -1;
+  private selectionEnd = -1;
 
   constructor(private container: HTMLElement, private opts: LargeFileViewerOptions) {
     this.bufferId = opts.bufferId;
@@ -55,6 +60,7 @@ export class LargeFileViewer {
 
     this.root = document.createElement("div");
     this.root.className = "yz-large-root";
+    this.root.tabIndex = 0;
 
     this.banner = document.createElement("div");
     this.banner.className = "yz-large-banner";
@@ -65,6 +71,7 @@ export class LargeFileViewer {
       })}</span>
       <div class="yz-large-search-inline">
         <input type="text" class="yz-input yz-large-query" placeholder="${t(this.locale, "lfQueryPlaceholder")}" />
+        <label class="yz-check-label" title="${t(this.locale, "findCaseTitle")}"><input type="checkbox" class="yz-large-case" /> Aa</label>
         <label class="yz-check-label"><input type="checkbox" class="yz-large-regex" /> ${t(this.locale, "lfRegex")}</label>
         <button class="yz-btn yz-btn-sm yz-large-search-btn">${t(this.locale, "lfSearchBtn")}</button>
       </div>
@@ -116,6 +123,7 @@ export class LargeFileViewer {
     });
 
     const queryInput = this.banner.querySelector(".yz-large-query") as HTMLInputElement;
+    const caseCheck = this.banner.querySelector(".yz-large-case") as HTMLInputElement;
     const regexCheck = this.banner.querySelector(".yz-large-regex") as HTMLInputElement;
     const searchBtn = this.banner.querySelector(".yz-large-search-btn") as HTMLButtonElement;
 
@@ -126,7 +134,7 @@ export class LargeFileViewer {
       this.searchMetaEl.textContent = t(this.locale, "lfSearching");
       this.searchResultsEl.innerHTML = "";
       try {
-        const res = await backend.searchInBuffer(this.bufferId, q, regexCheck.checked, false, 1000);
+        const res = await backend.searchInBuffer(this.bufferId, q, regexCheck.checked, caseCheck.checked, 1000);
         this.searchMetaEl.textContent =
           t(this.locale, "lfResultsMeta", {
             total: res.totalMatches.toLocaleString(),
@@ -141,6 +149,29 @@ export class LargeFileViewer {
     searchBtn.addEventListener("click", doSearch);
     queryInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") doSearch();
+    });
+
+    // 複数行選択した行を Ctrl+C / Cmd+C でコピー（上限 50,000 行）
+    this.root.addEventListener("keydown", async (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "c") return;
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+      const nativeSel = window.getSelection()?.toString() ?? "";
+      if (nativeSel.length > 0) return;
+
+      const start = this.selectionStart >= 0 ? this.selectionStart : this.activeLine;
+      const end = this.selectionEnd >= start ? this.selectionEnd : start;
+      const count = Math.min(50_000, end - start + 1);
+      if (count <= 0) return;
+
+      e.preventDefault();
+      try {
+        const lines = await backend.getLines(this.bufferId, start, count);
+        await navigator.clipboard.writeText(lines.join("\n"));
+        this.opts.onCopyNotice?.(lines.length);
+      } catch {
+        // ignore clipboard permission errors
+      }
     });
   }
 
@@ -168,6 +199,13 @@ export class LargeFileViewer {
   setShowInvisibles(show: boolean, lineEnding: LineEnding): void {
     this.showInvisibles = show;
     this.lineEnding = lineEnding;
+    this.scheduleRender(true);
+  }
+
+  /** ファイル保存後などに既存キャッシュを破棄して再読込描画する */
+  invalidateCache(): void {
+    this.cache.clear();
+    this.lastRenderStart = -1;
     this.scheduleRender(true);
   }
 
@@ -236,6 +274,7 @@ export class LargeFileViewer {
     this.lastRenderStart = startLine;
     this.lastRenderCount = count;
     this.lastScrollTop = scrollTop;
+    const seq = ++this.renderSeq;
 
     // キャッシュ未取得行がある場合のみ Rust バックエンドから取得
     let needFetch = false;
@@ -247,6 +286,7 @@ export class LargeFileViewer {
     }
     if (needFetch) {
       const fetched = await backend.getLines(this.bufferId, startLine, count);
+      if (seq !== this.renderSeq) return;
       if (this.cache.size > 4000) this.cache.clear();
       for (let i = 0; i < fetched.length; i++) {
         this.cache.set(startLine + i, fetched[i]);
@@ -259,8 +299,12 @@ export class LargeFileViewer {
 
     for (let i = startLine; i < startLine + count; i++) {
       const text = this.cache.get(i) ?? "";
+      const isSelected = i >= this.selectionStart && i <= this.selectionEnd;
       const row = document.createElement("div");
-      row.className = "yz-large-row" + (i === this.activeLine ? " active" : "");
+      row.className =
+        "yz-large-row" +
+        (i === this.activeLine ? " active" : "") +
+        (isSelected ? " selected" : "");
 
       const num = document.createElement("span");
       num.className = "yz-large-gutter";
@@ -272,7 +316,10 @@ export class LargeFileViewer {
         input.type = "text";
         input.className = "yz-large-inline-input";
         input.value = text;
+        let finished = false;
         const commit = async () => {
+          if (finished) return;
+          finished = true;
           const val = input.value;
           this.editingLine = null;
           if (val !== text) {
@@ -287,6 +334,9 @@ export class LargeFileViewer {
             e.preventDefault();
             void commit();
           } else if (e.key === "Escape") {
+            e.preventDefault();
+            if (finished) return;
+            finished = true;
             this.editingLine = null;
             this.scheduleRender(true);
           }
@@ -310,9 +360,18 @@ export class LargeFileViewer {
           content.textContent = text;
         }
         row.appendChild(content);
-        row.addEventListener("click", () => {
+        row.addEventListener("click", (e) => {
+          if (e.shiftKey && this.selectionAnchor !== null) {
+            this.selectionStart = Math.min(this.selectionAnchor, i);
+            this.selectionEnd = Math.max(this.selectionAnchor, i);
+          } else {
+            this.selectionAnchor = i;
+            this.selectionStart = i;
+            this.selectionEnd = i;
+          }
           this.activeLine = i;
           this.opts.onCursorMove(i + 1);
+          this.root.focus({ preventScroll: true });
           this.scheduleRender(true);
         });
         row.addEventListener("dblclick", () => {

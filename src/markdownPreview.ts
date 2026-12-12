@@ -71,10 +71,11 @@ export function renderMarkdownHtml(md: string): string {
     }
 
     // 見出し
-    const heading = line.match(/^(#{1,6})\s+(.+)$/);
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
     if (heading) {
       const lv = heading[1].length;
-      out.push(`<h${lv}>${renderInline(heading[2].trim())}</h${lv}>`);
+      const body = heading[2].trim();
+      out.push(`<h${lv}>${body ? renderInline(body) : "&nbsp;"}</h${lv}>`);
       i++;
       continue;
     }
@@ -154,16 +155,23 @@ export function renderMarkdownHtml(md: string): string {
     }
 
     // 段落
+    const startI = i;
     const para: string[] = [];
     while (
       i < lines.length &&
       lines[i].trim() !== "" &&
-      !/^(#{1,6}\s|```|>|\s*[-*+]\s|\s*\d+\.\s)/.test(lines[i])
+      !/^(#{1,6}\s|```|>|\s*[-*+]\s|\s*\d+\.\s|\s*(?:---+|___+|\*\*\*+)\s*$)/.test(lines[i])
     ) {
       para.push(renderInline(lines[i]));
       i++;
     }
-    out.push(`<p>${para.join("<br/>")}</p>`);
+    if (i === startI) {
+      // 未対応行でループが停止しないためのフェイルセーフ（1行必ず消費）
+      out.push(`<p>${renderInline(lines[i])}</p>`);
+      i++;
+    } else {
+      out.push(`<p>${para.join("<br/>")}</p>`);
+    }
   }
 
   return out.join("\n");

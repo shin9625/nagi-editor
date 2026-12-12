@@ -13,7 +13,7 @@ class EolWidget extends WidgetType {
     const span = document.createElement("span");
     span.className = "yz-eol-mark";
     span.textContent = this.symbol;
-    span.title = `改行コード: ${this.label}`;
+    span.title = `EOL: ${this.label}`;
     return span;
   }
 }
@@ -55,11 +55,13 @@ export function invisibleCharsExtension(enabled: boolean, lineEnding: LineEnding
         const builder = new RangeSetBuilder<Decoration>();
         const doc = view.state.doc;
         const lastLineNum = doc.lines;
+        let lastProcessedLine = 0;
 
         for (const { from, to } of view.visibleRanges) {
-          let pos = from;
-          while (pos <= to) {
-            const line = doc.lineAt(pos);
+          const startLine = Math.max(doc.lineAt(from).number, lastProcessedLine + 1);
+          const endLine = doc.lineAt(to).number;
+          for (let lineNo = startLine; lineNo <= endLine; lineNo++) {
+            const line = doc.line(lineNo);
             const text = line.text;
             for (let i = 0; i < text.length; i++) {
               const ch = text.charCodeAt(i);
@@ -87,8 +89,7 @@ export function invisibleCharsExtension(enabled: boolean, lineEnding: LineEnding
               );
             }
 
-            if (line.to >= to) break;
-            pos = line.to + 1;
+            lastProcessedLine = lineNo;
           }
         }
 

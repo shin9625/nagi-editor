@@ -81,7 +81,10 @@ function padEndDisplay(str: string, targetWidth: number): string {
 export function alignDelimitedColumns(text: string, delimiter: "," | "\t"): string {
   const rows = parseDelimitedText(text, delimiter);
   if (rows.length === 0) return text;
-  const colCount = Math.max(...rows.map((r) => r.length));
+  let colCount = 0;
+  for (const r of rows) {
+    if (r.length > colCount) colCount = r.length;
+  }
   const widths = new Array<number>(colCount).fill(0);
 
   for (const row of rows) {

@@ -136,12 +136,21 @@ pub fn detect_encoding(bytes: &[u8]) -> TextEncoding {
         return TextEncoding::Utf8;
     }
 
-    // 2. 厳密な UTF-8 検証（先頭最大 128KB をチェック）
+    // 2. 厳密な UTF-8 検証（先頭最大 128KB をチェック・境界でのマルチバイト分断を許容）
     let sample_len = bytes.len().min(131_072);
     let sample = &bytes[..sample_len];
-    if std::str::from_utf8(sample).is_ok() {
+    let valid_utf8_len = match std::str::from_utf8(sample) {
+        Ok(s) => Some(s.len()),
+        Err(e) if e.error_len().is_none() => Some(e.valid_up_to()),
+        Err(_) => None,
+    };
+    if let Some(valid_len) = valid_utf8_len {
+        let valid_sample = &sample[..valid_len];
         // ISO-2022-JP のエスケープシーケンスが含まれるか軽く確認
-        if sample.windows(3).any(|w| w == [0x1B, b'$', b'B'] || w == [0x1B, b'$', b'@']) {
+        if valid_sample
+            .windows(3)
+            .any(|w| w == [0x1B, b'$', b'B'] || w == [0x1B, b'$', b'@'])
+        {
             return TextEncoding::Iso2022Jp;
         }
         return TextEncoding::Utf8;
@@ -341,5 +350,12 @@ mod tests {
         assert_eq!(detect_line_ending("a\r\nb\nc"), LineEnding::Mixed);
         assert_eq!(detect_line_ending("a\nb\nc"), LineEnding::Lf);
         assert_eq!(detect_line_ending("a\rb\rc"), LineEnding::Cr);
+    }
+
+    #[test]
+    fn detect_utf8_split_at_128kb_boundary() {
+        let mut bytes = vec![b'a'; 131_071];
+        bytes.extend_from_slice("あ".as_bytes()); // 128KB境界(131,072)を跨ぐ3バイトUTF-8文字
+        assert_eq!(detect_encoding(&bytes), TextEncoding::Utf8);
     }
 }

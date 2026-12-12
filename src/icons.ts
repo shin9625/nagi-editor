@@ -8,13 +8,23 @@ function svg(body: string, size = 15, extraClass = ""): string {
 }
 
 export const icons = {
-  // ブランドマーク: 凪（静かな水面と水平線）のミニマル幾何学エンブレム
-  brandNagi: (size = 17) =>
+  // ブランドマーク: 凪（静かな水面と水平線）の精密グラデーション SVG エンブレム
+  brandNagi: (size = 18) =>
     `<svg class="yz-ico yz-ico-brand" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" stroke="currentColor" stroke-width="1.6" fill="currentColor" fill-opacity="0.12"/>
-      <circle cx="12" cy="9.2" r="2.1" fill="currentColor"/>
-      <path d="M6.2 14.4c1.9-1.1 3.9-1.1 5.8 0s3.9 1.1 5.8 0" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-      <path d="M7.8 17.6c1.4-.7 2.8-.7 4.2 0s2.8.7 4.2 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.65"/>
+      <defs>
+        <linearGradient id="nagi-bg" x1="2" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="currentColor" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="currentColor" stop-opacity="0.07"/>
+        </linearGradient>
+        <linearGradient id="nagi-wave" x1="6" y1="14" x2="18" y2="14" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="currentColor"/>
+          <stop offset="100%" stop-color="#a8d1ff"/>
+        </linearGradient>
+      </defs>
+      <rect x="2.25" y="2.25" width="19.5" height="19.5" rx="5.5" stroke="currentColor" stroke-width="1.45" stroke-opacity="0.72" fill="url(#nagi-bg)"/>
+      <circle cx="12" cy="8.7" r="2.2" fill="url(#nagi-wave)"/>
+      <path d="M5.6 14.3c2-1.2 4.2-1.2 6.4 0s4.4 1.2 6.4 0" stroke="url(#nagi-wave)" stroke-width="1.65" stroke-linecap="round"/>
+      <path d="M7.6 17.6c1.4-.75 2.9-.75 4.4 0s3 .75 4.4 0" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" opacity="0.62"/>
     </svg>`,
 
   sidebar: (size = 15) =>

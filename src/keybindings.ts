@@ -3,52 +3,53 @@ import type { KeymapPreset } from "./types";
 export interface KeybindingEntry {
   command: string;
   label: string;
+  labelEn: string;
   shortcut: string; // 例: "Ctrl+Shift+P", "F2", "Ctrl+F2"
 }
 
 const KEYMAP_STORAGE_KEY = "nagi_keybindings_v1";
 
 export const STANDARD_PRESET: KeybindingEntry[] = [
-  { command: "openCommandPalette", label: "コマンドパレット", shortcut: "Ctrl+Shift+P" },
-  { command: "newTab", label: "新規ファイル", shortcut: "Ctrl+N" },
-  { command: "openFile", label: "ファイルを開く", shortcut: "Ctrl+O" },
-  { command: "saveFile", label: "保存", shortcut: "Ctrl+S" },
-  { command: "saveAs", label: "名前を付けて保存", shortcut: "Ctrl+Shift+S" },
-  { command: "closeTab", label: "タブを閉じる", shortcut: "Ctrl+W" },
-  { command: "toggleFind", label: "ファイル内検索", shortcut: "Ctrl+F" },
-  { command: "toggleReplace", label: "ファイル内置換", shortcut: "Ctrl+R" },
-  { command: "openGrep", label: "並列 Grep パネル", shortcut: "Ctrl+Shift+F" },
-  { command: "gotoLine", label: "指定行へジャンプ", shortcut: "Ctrl+G" },
-  { command: "openDiff", label: "Diff 差分比較", shortcut: "Ctrl+Shift+D" },
-  { command: "openHex", label: "16進バイナリダンプ", shortcut: "Ctrl+Shift+X" },
-  { command: "openCsvView", label: "CSV/TSV テーブルビュー", shortcut: "Ctrl+Shift+T" },
-  { command: "toggleBookmark", label: "ブックマーク（栞）設定/解除", shortcut: "Ctrl+F2" },
-  { command: "nextBookmark", label: "次のブックマークへ移動", shortcut: "F2" },
-  { command: "prevBookmark", label: "前のブックマークへ移動", shortcut: "Shift+F2" },
-  { command: "toggleWrap", label: "行の折り返し切替", shortcut: "Alt+Z" },
-  { command: "toggleFocusMode", label: "集中（フォーカス）モード", shortcut: "F11" },
+  { command: "openCommandPalette", label: "コマンドパレット", labelEn: "Command Palette", shortcut: "Ctrl+Shift+P" },
+  { command: "newTab", label: "新規ファイル", labelEn: "New File", shortcut: "Ctrl+N" },
+  { command: "openFile", label: "ファイルを開く", labelEn: "Open File", shortcut: "Ctrl+O" },
+  { command: "saveFile", label: "保存", labelEn: "Save File", shortcut: "Ctrl+S" },
+  { command: "saveAs", label: "名前を付けて保存", labelEn: "Save As", shortcut: "Ctrl+Shift+S" },
+  { command: "closeTab", label: "タブを閉じる", labelEn: "Close Tab", shortcut: "Ctrl+W" },
+  { command: "toggleFind", label: "ファイル内検索", labelEn: "Find in File", shortcut: "Ctrl+F" },
+  { command: "toggleReplace", label: "ファイル内置換", labelEn: "Find & Replace", shortcut: "Ctrl+R" },
+  { command: "openGrep", label: "並列 Grep パネル", labelEn: "Parallel Grep Panel", shortcut: "Ctrl+Shift+F" },
+  { command: "gotoLine", label: "指定行へジャンプ", labelEn: "Go to Line", shortcut: "Ctrl+G" },
+  { command: "openDiff", label: "Diff 差分比較", labelEn: "Diff Comparison", shortcut: "Ctrl+Shift+D" },
+  { command: "openHex", label: "16進バイナリダンプ", labelEn: "Hex Binary Viewer", shortcut: "Ctrl+Shift+X" },
+  { command: "openCsvView", label: "CSV/TSV テーブルビュー", labelEn: "CSV/TSV Table View", shortcut: "Ctrl+Shift+T" },
+  { command: "toggleBookmark", label: "ブックマーク（栞）設定/解除", labelEn: "Toggle Bookmark", shortcut: "Ctrl+F2" },
+  { command: "nextBookmark", label: "次のブックマークへ移動", labelEn: "Next Bookmark", shortcut: "F2" },
+  { command: "prevBookmark", label: "前のブックマークへ移動", labelEn: "Previous Bookmark", shortcut: "Shift+F2" },
+  { command: "toggleWrap", label: "行の折り返し切替", labelEn: "Toggle Word Wrap", shortcut: "Alt+Z" },
+  { command: "toggleFocusMode", label: "集中（フォーカス）モード", labelEn: "Toggle Focus Mode", shortcut: "F11" },
 ];
 
 /** クラシック Windows テキストエディタ風のショートカットプリセット */
 export const CLASSIC_PRESET: KeybindingEntry[] = [
-  { command: "openCommandPalette", label: "コマンドパレット", shortcut: "Ctrl+Shift+P" },
-  { command: "newTab", label: "新規ファイル", shortcut: "Ctrl+N" },
-  { command: "openFile", label: "ファイルを開く", shortcut: "Ctrl+O" },
-  { command: "saveFile", label: "保存", shortcut: "Ctrl+S" },
-  { command: "saveAs", label: "名前を付けて保存", shortcut: "Ctrl+Shift+S" },
-  { command: "closeTab", label: "タブを閉じる", shortcut: "Ctrl+W" },
-  { command: "toggleFind", label: "ファイル内検索", shortcut: "Ctrl+F" },
-  { command: "toggleReplace", label: "ファイル内置換", shortcut: "Ctrl+R" },
-  { command: "openGrep", label: "並列 Grep (クラシック)", shortcut: "Ctrl+G" },
-  { command: "gotoLine", label: "指定行へジャンプ (クラシック)", shortcut: "Ctrl+J" },
-  { command: "openDiff", label: "Diff 差分比較", shortcut: "Ctrl+Shift+D" },
-  { command: "openHex", label: "16進バイナリダンプ", shortcut: "Ctrl+Shift+X" },
-  { command: "openCsvView", label: "CSV/TSV テーブルビュー", shortcut: "Ctrl+Shift+T" },
-  { command: "toggleBookmark", label: "ブックマーク（栞）設定/解除", shortcut: "Ctrl+F2" },
-  { command: "nextBookmark", label: "次のブックマークへ移動", shortcut: "F2" },
-  { command: "prevBookmark", label: "前のブックマークへ移動", shortcut: "Shift+F2" },
-  { command: "toggleWrap", label: "行の折り返し切替", shortcut: "Alt+Z" },
-  { command: "toggleFocusMode", label: "集中（フォーカス）モード", shortcut: "F11" },
+  { command: "openCommandPalette", label: "コマンドパレット", labelEn: "Command Palette", shortcut: "Ctrl+Shift+P" },
+  { command: "newTab", label: "新規ファイル", labelEn: "New File", shortcut: "Ctrl+N" },
+  { command: "openFile", label: "ファイルを開く", labelEn: "Open File", shortcut: "Ctrl+O" },
+  { command: "saveFile", label: "保存", labelEn: "Save File", shortcut: "Ctrl+S" },
+  { command: "saveAs", label: "名前を付けて保存", labelEn: "Save As", shortcut: "Ctrl+Shift+S" },
+  { command: "closeTab", label: "タブを閉じる", labelEn: "Close Tab", shortcut: "Ctrl+W" },
+  { command: "toggleFind", label: "ファイル内検索", labelEn: "Find in File", shortcut: "Ctrl+F" },
+  { command: "toggleReplace", label: "ファイル内置換", labelEn: "Find & Replace", shortcut: "Ctrl+R" },
+  { command: "openGrep", label: "並列 Grep (クラシック)", labelEn: "Parallel Grep (Classic)", shortcut: "Ctrl+G" },
+  { command: "gotoLine", label: "指定行へジャンプ (クラシック)", labelEn: "Go to Line (Classic)", shortcut: "Ctrl+J" },
+  { command: "openDiff", label: "Diff 差分比較", labelEn: "Diff Comparison", shortcut: "Ctrl+Shift+D" },
+  { command: "openHex", label: "16進バイナリダンプ", labelEn: "Hex Binary Viewer", shortcut: "Ctrl+Shift+X" },
+  { command: "openCsvView", label: "CSV/TSV テーブルビュー", labelEn: "CSV/TSV Table View", shortcut: "Ctrl+Shift+T" },
+  { command: "toggleBookmark", label: "ブックマーク（栞）設定/解除", labelEn: "Toggle Bookmark", shortcut: "Ctrl+F2" },
+  { command: "nextBookmark", label: "次のブックマークへ移動", labelEn: "Next Bookmark", shortcut: "F2" },
+  { command: "prevBookmark", label: "前のブックマークへ移動", labelEn: "Previous Bookmark", shortcut: "Shift+F2" },
+  { command: "toggleWrap", label: "行の折り返し切替", labelEn: "Toggle Word Wrap", shortcut: "Alt+Z" },
+  { command: "toggleFocusMode", label: "集中（フォーカス）モード", labelEn: "Toggle Focus Mode", shortcut: "F11" },
 ];
 
 export class KeymapManager {

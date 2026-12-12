@@ -106,6 +106,7 @@ pub fn run_parallel_grep(req: &GrepRequest) -> Result<GrepResponse, String> {
             }
             let enc = detect_encoding(&raw);
             let (text, _) = decode_bytes(&raw, enc);
+            let internal = to_internal_lf(&text);
 
             let path_str = path.to_string_lossy().into_owned();
             let file_name = path
@@ -114,7 +115,7 @@ pub fn run_parallel_grep(req: &GrepRequest) -> Result<GrepResponse, String> {
                 .unwrap_or_else(|| path_str.clone());
 
             let mut file_hits = Vec::new();
-            for (idx, line) in text.lines().enumerate() {
+            for (idx, line) in internal.lines().enumerate() {
                 if let Some(m) = re.find(line) {
                     let prev = hit_counter.fetch_add(1, Ordering::Relaxed);
                     if prev >= max_results {
@@ -151,6 +152,9 @@ pub fn run_parallel_grep(req: &GrepRequest) -> Result<GrepResponse, String> {
     let mut hits: Vec<GrepHit> = nested_hits.drain(..).flatten().collect();
     hits.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
     let truncated = hits.len() >= max_results;
+    if hits.len() > max_results {
+        hits.truncate(max_results);
+    }
 
     Ok(GrepResponse {
         hits,
@@ -291,5 +295,64 @@ mod tests {
             .unwrap();
         let out_end = re_end.replace_all(&src, ";").into_owned();
         assert_eq!(out_end, "alpha;\nbeta;\ngamma;");
+    }
+
+    #[test]
+    fn parallel_grep_handles_cr_only_and_shift_jis_and_max_results() {
+        let test_dir = std::env::temp_dir().join(format!("nagi_grep_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).unwrap();
+
+        // CR のみのファイルでも 1, 2, 3 行目として正確に検出されること
+        let cr_path = test_dir.join("mac_cr.txt");
+        fs::write(&cr_path, b"first hit\rsecond line\rthird hit").unwrap();
+
+        // Shift_JIS ファイルが自動判別でヒットすること
+        let sjis_path = test_dir.join("sjis_note.txt");
+        let sjis_bytes = encode_text("テスト hit 日本語\n2行目 hit", crate::encoding::TextEncoding::ShiftJis, crate::encoding::LineEnding::Lf);
+        fs::write(&sjis_path, sjis_bytes).unwrap();
+
+        let res_cr = run_parallel_grep(&GrepRequest {
+            root_dir: test_dir.to_string_lossy().into_owned(),
+            pattern: "hit".to_string(),
+            is_regex: false,
+            case_sensitive: true,
+            include_extensions: Some("txt".to_string()),
+            respect_gitignore: false,
+            max_results: Some(100),
+        })
+        .unwrap();
+
+        let cr_hits: Vec<usize> = res_cr
+            .hits
+            .iter()
+            .filter(|h| h.file_name == "mac_cr.txt")
+            .map(|h| h.line)
+            .collect();
+        assert_eq!(cr_hits, vec![1, 3]);
+
+        let sjis_hits: Vec<&GrepHit> = res_cr
+            .hits
+            .iter()
+            .filter(|h| h.file_name == "sjis_note.txt")
+            .collect();
+        assert_eq!(sjis_hits.len(), 2);
+        assert_eq!(sjis_hits[0].encoding, "Shift_JIS");
+
+        // max_results 上限を超過しないこと
+        let res_limited = run_parallel_grep(&GrepRequest {
+            root_dir: test_dir.to_string_lossy().into_owned(),
+            pattern: "hit".to_string(),
+            is_regex: false,
+            case_sensitive: true,
+            include_extensions: None,
+            respect_gitignore: false,
+            max_results: Some(2),
+        })
+        .unwrap();
+        assert_eq!(res_limited.hits.len(), 2);
+        assert!(res_limited.truncated);
+
+        let _ = fs::remove_dir_all(&test_dir);
     }
 }

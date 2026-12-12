@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { ask, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   BufferSearchResult,
   BufferStats,
@@ -32,30 +32,37 @@ const webBuffers = new Map<
 let webBufSeq = 1;
 
 export const backend = {
-  async pickOpenFilePath(): Promise<string | null> {
+  async confirmDialog(message: string, title = "Nagi Editor"): Promise<boolean> {
+    if (isTauriRuntime()) {
+      return ask(message, { title, kind: "warning" });
+    }
+    return window.confirm(message);
+  },
+
+  async pickOpenFilePath(title = "Nagi Editor"): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const selected = await openDialog({
       multiple: false,
       directory: false,
-      title: "ファイルを開く — Nagi Editor",
+      title,
     });
     return typeof selected === "string" ? selected : null;
   },
 
-  async pickFolderPath(): Promise<string | null> {
+  async pickFolderPath(title = "Nagi Editor"): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const selected = await openDialog({
       multiple: false,
       directory: true,
-      title: "Grep 対象フォルダを選択",
+      title,
     });
     return typeof selected === "string" ? selected : null;
   },
 
-  async pickSaveFilePath(defaultName?: string): Promise<string | null> {
+  async pickSaveFilePath(defaultName?: string, title = "Nagi Editor"): Promise<string | null> {
     if (!isTauriRuntime()) return null;
     const selected = await saveDialog({
-      title: "名前を付けて保存 — Nagi Editor",
+      title,
       defaultPath: defaultName,
     });
     return typeof selected === "string" ? selected : null;

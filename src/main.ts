@@ -13,7 +13,7 @@ import { getWelcomeDoc, resolveLocale, t, type ResolvedLocale } from "./i18n";
 import {
   ALL_ENCODINGS,
   ALL_LINE_ENDINGS,
-  LANGUAGE_LABELS,
+  getLanguageLabel,
   detectLanguageFromFileName,
   formatBytes,
   type DirEntryItem,
@@ -52,14 +52,14 @@ interface SavedSession {
   tabs: SavedSessionTab[];
 }
 
-const FONT_PRESETS: { label: string; value: string }[] = [
-  { label: "標準 (Cascadia Code / BIZ UDGothic)", value: '"Cascadia Code", "BIZ UDGothic", "MeiryoKe_Console", "Consolas", monospace' },
-  { label: "BIZ UDGothic（日本語最優先・高視認性）", value: '"BIZ UDGothic", "Consolas", monospace' },
-  { label: "Cascadia Code（モダン等幅）", value: '"Cascadia Code", "Yu Gothic UI", monospace' },
-  { label: "HackGen Console（定番プログラミング）", value: '"HackGen Console NF", "HackGen Console", "HackGen", "Consolas", monospace' },
-  { label: "MeiryoKe_Console（日本語クラシック等幅）", value: '"MeiryoKe_Console", "Meiryo", "Consolas", monospace' },
-  { label: "MS ゴシック（クラシック完全等幅）", value: '"MS Gothic", "Consolas", monospace' },
-  { label: "Consolas（Windows 標準等幅）", value: '"Consolas", "BIZ UDGothic", monospace' },
+const FONT_PRESETS: { label: string; labelEn: string; value: string }[] = [
+  { label: "標準 (Cascadia Code / BIZ UDGothic)", labelEn: "Default (Cascadia Code / BIZ UDGothic)", value: '"Cascadia Code", "BIZ UDGothic", "MeiryoKe_Console", "Consolas", monospace' },
+  { label: "BIZ UDGothic（日本語最優先・高視認性）", labelEn: "BIZ UDGothic (CJK High Legibility)", value: '"BIZ UDGothic", "Consolas", monospace' },
+  { label: "Cascadia Code（モダン等幅）", labelEn: "Cascadia Code (Modern Monospace)", value: '"Cascadia Code", "Yu Gothic UI", monospace' },
+  { label: "HackGen Console（定番プログラミング）", labelEn: "HackGen Console (Developer Monospace)", value: '"HackGen Console NF", "HackGen Console", "HackGen", "Consolas", monospace' },
+  { label: "MeiryoKe_Console（日本語クラシック等幅）", labelEn: "MeiryoKe_Console (Classic CJK Monospace)", value: '"MeiryoKe_Console", "Meiryo", "Consolas", monospace' },
+  { label: "MS ゴシック（クラシック完全等幅）", labelEn: "MS Gothic (Classic Fixed-Pitch)", value: '"MS Gothic", "Consolas", monospace' },
+  { label: "Consolas（Windows 標準等幅）", labelEn: "Consolas (Windows Standard Monospace)", value: '"Consolas", "BIZ UDGothic", monospace' },
 ];
 
 const DEFAULT_SETTINGS: EditorSettings = {
@@ -95,8 +95,15 @@ class NagiApp {
   private sessionTimer: number | null = null;
   private watchTimer: number | null = null;
   private ctxMenuEl: HTMLElement | null = null;
+  private zoomToastEl: HTMLElement | null = null;
+  private zoomToastTimer: number | null = null;
   private resizingSidebar = false;
   private globalUiEventsBound = false;
+  private forceClosing = false;
+  private syncingSplit = false;
+  private pollingExternal = false;
+  private mdPreviewTimer: number | null = null;
+  private promptResolver: ((value: string | null) => void) | null = null;
 
   private mainEditor: NagiCodeEditor | null = null;
   private largeViewer: LargeFileViewer | null = null;
@@ -157,32 +164,17 @@ class NagiApp {
     if (this.tabs.length === 0) {
       const bufId = await backend.createEmptyBuffer();
       const welcome = getWelcomeDoc(this.getLocale());
-      const welcomeTab: DocumentTab = {
-        id: `tab-${this.tabSeq++}`,
+      const welcomeTab = this.createTabObject({
         bufferId: bufId,
         title: welcome.title,
-        path: null,
         content: welcome.content,
         savedContent: welcome.content,
-        encoding: "UTF-8",
-        lineEnding: "CRLF",
         language: "markdown",
-        dirty: false,
-        isLargeFile: false,
         totalLines: welcome.content.split("\n").length,
         totalChars: welcome.content.length,
         sizeBytes: new TextEncoder().encode(welcome.content).length,
-        hadDecodeErrors: false,
-        cursorLine: 1,
-        cursorCol: 1,
-        selectionChars: 0,
-        selectionLines: 0,
-        scrollTop: 0,
         bookmarks: [5, 19],
-        fileMtimeMs: 0,
-        externalModified: false,
-        tailEnabled: false,
-      };
+      });
       this.tabs.push(welcomeTab);
       this.activeTabId = welcomeTab.id;
     } else if (!restored && !this.activeTabId) {
@@ -250,6 +242,38 @@ class NagiApp {
 
   private getActiveTab(): DocumentTab | undefined {
     return this.tabs.find((t) => t.id === this.activeTabId);
+  }
+
+  private createTabObject(
+    init: Partial<DocumentTab> & { bufferId: string; title: string }
+  ): DocumentTab {
+    const content = init.content ?? "";
+    return {
+      id: init.id ?? `tab-${this.tabSeq++}`,
+      bufferId: init.bufferId,
+      title: init.title,
+      path: init.path ?? null,
+      content,
+      savedContent: init.savedContent ?? content,
+      encoding: init.encoding ?? "UTF-8",
+      lineEnding: init.lineEnding ?? "CRLF",
+      language: init.language ?? "plaintext",
+      dirty: init.dirty ?? false,
+      isLargeFile: init.isLargeFile ?? false,
+      totalLines: init.totalLines ?? Math.max(1, content.split("\n").length),
+      totalChars: init.totalChars ?? content.length,
+      sizeBytes: init.sizeBytes ?? new TextEncoder().encode(content).length,
+      hadDecodeErrors: init.hadDecodeErrors ?? false,
+      cursorLine: init.cursorLine ?? 1,
+      cursorCol: init.cursorCol ?? 1,
+      selectionChars: init.selectionChars ?? 0,
+      selectionLines: init.selectionLines ?? 0,
+      scrollTop: init.scrollTop ?? 0,
+      bookmarks: init.bookmarks ?? [],
+      fileMtimeMs: init.fileMtimeMs ?? 0,
+      externalModified: init.externalModified ?? false,
+      tailEnabled: init.tailEnabled ?? false,
+    };
   }
 
   private renderShell(): void {
@@ -358,7 +382,7 @@ class NagiApp {
                   <span id="secondary-title">${t(loc, "splitPaneDefault")}</span>
                   <div class="yz-row">
                     <select class="yz-select" id="secondary-tab-select" style="height:22px;font-size:11px;"></select>
-                    <button class="yz-icon-btn" data-cmd="toggleSplit" style="width:22px;height:22px;" title="${t(loc, "closeTitle")}">${icons.x(12)}</button>
+                    <button class="yz-icon-btn" data-cmd="closeSecondaryPane" style="width:22px;height:22px;" title="${t(loc, "closeTitle")}">${icons.x(12)}</button>
                   </div>
                 </div>
                 <div class="yz-editor-mount" id="secondary-mount"></div>
@@ -438,6 +462,23 @@ class NagiApp {
 
       // 右クリックメニュー外クリックで閉じる
       window.addEventListener("click", () => this.closeContextMenu());
+
+      // Ctrl + マウスホイールで直感的なフォントサイズ拡縮
+      this.rootEl.addEventListener(
+        "wheel",
+        (e: WheelEvent) => {
+          if (!e.ctrlKey && !e.metaKey) return;
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 1 : -1;
+          const next = Math.max(10, Math.min(28, this.settings.fontSize + delta));
+          if (next === this.settings.fontSize) return;
+          this.settings.fontSize = next;
+          this.saveSettings();
+          this.applyEditorSettingsToAll();
+          this.showZoomToast(next);
+        },
+        { passive: false }
+      );
     }
 
     document.getElementById("btn-toggle-sidebar")!.addEventListener("click", () => {
@@ -490,23 +531,11 @@ class NagiApp {
     const replaceInput = document.getElementById("replace-input") as HTMLInputElement;
     const findCount = document.getElementById("find-count")!;
 
-    const syncHighlight = () => {
-      if (!this.mainEditor) return;
-      if (findQuery.value) {
-        this.mainEditor.setSearchHighlight({
-          query: findQuery.value,
-          isRegex: this.findRegexOn,
-          caseSensitive: this.findCaseOn,
-        });
-      } else {
-        this.mainEditor.setSearchHighlight(null);
-        findCount.textContent = "";
-      }
-    };
+    const syncHighlight = () => this.syncFindHighlightAndCount();
 
     const runFind = (direction: "next" | "prev") => {
       if (!this.mainEditor) return;
-      syncHighlight();
+      this.syncFindHighlightAndCount();
       const res = this.mainEditor.findMatch(findQuery.value, {
         isRegex: this.findRegexOn,
         caseSensitive: this.findCaseOn,
@@ -545,20 +574,22 @@ class NagiApp {
       findQuery.value = "";
       findCount.textContent = "";
       this.mainEditor?.setSearchHighlight(null);
-      this.toast("検索ハイライトを解除しました");
+      this.toast(t(this.getLocale(), "toastClearHl"));
     });
     document.getElementById("find-extract")!.addEventListener("click", async () => {
       if (!this.mainEditor || !findQuery.value) return;
+      const loc = this.getLocale();
       const matched = this.mainEditor.extractMatchingLines(findQuery.value, {
         isRegex: this.findRegexOn,
         caseSensitive: this.findCaseOn,
       });
       if (matched.length === 0) {
-        this.toast("一致する行がありませんでした");
+        this.toast(t(loc, "toastNoMatchExtract"));
         return;
       }
-      await this.createTabWithText(`検索抽出_${this.getActiveTab()?.title ?? "result.txt"}`, matched.join("\n"));
-      this.toast(`一致した ${matched.length.toLocaleString()} 行を新タブへ抽出しました`);
+      const prefix = loc === "ja" ? "検索抽出" : "Matched";
+      await this.createTabWithText(`${prefix}_${this.getActiveTab()?.title ?? "result.txt"}`, matched.join("\n"));
+      this.toast(t(loc, "toastExtracted", { count: matched.length.toLocaleString() }));
     });
     document.getElementById("find-close")!.addEventListener("click", () => this.closeFindBar());
 
@@ -568,6 +599,7 @@ class NagiApp {
         isRegex: this.findRegexOn,
         caseSensitive: this.findCaseOn,
       });
+      this.syncFindHighlightAndCount();
     });
 
     document.getElementById("replace-all")!.addEventListener("click", () => {
@@ -576,6 +608,7 @@ class NagiApp {
         isRegex: this.findRegexOn,
         caseSensitive: this.findCaseOn,
       });
+      this.syncFindHighlightAndCount();
       if (count > 0) {
         this.macroEngine.record({
           type: "replaceAll",
@@ -585,7 +618,7 @@ class NagiApp {
           caseSensitive: this.findCaseOn,
         });
       }
-      this.toast(`${count.toLocaleString()} 件を置換しました`);
+      this.toast(t(this.getLocale(), "toastReplacedCount", { count: count.toLocaleString() }));
     });
 
     // 分割ペインのタブ切替
@@ -607,7 +640,8 @@ class NagiApp {
 
   private bindGlobalShortcuts(): void {
     window.addEventListener("keydown", (e) => {
-      // キーバインド設定モーダルでキー入力待ちのときは横取りしない
+      // IME 日本語変換中およびキーバインド再設定待ち中はグローバルショートカットを抑止
+      if (e.isComposing || e.keyCode === 229) return;
       if (document.body.dataset.capturingKey === "1") return;
 
       if (e.key === "Escape") {
@@ -670,12 +704,18 @@ class NagiApp {
 
     if (isTauriRuntime()) {
       void getCurrentWindow()
-        .onCloseRequested((event) => {
+        .onCloseRequested(async (event) => {
+          if (this.forceClosing) return;
           this.saveSessionNow();
           if (hasDirty()) {
-            const ok = confirm("未保存の変更があるタブが残っています。保存せずに終了しますか？");
-            if (!ok) {
-              event.preventDefault();
+            event.preventDefault();
+            const ok = await backend.confirmDialog(
+              t(this.getLocale(), "confirmExitDirty"),
+              "Nagi Editor"
+            );
+            if (ok) {
+              this.forceClosing = true;
+              await getCurrentWindow().close();
             }
           }
         })
@@ -684,7 +724,7 @@ class NagiApp {
 
     window.addEventListener("beforeunload", (e) => {
       this.saveSessionNow();
-      if (hasDirty()) {
+      if (hasDirty() && !this.forceClosing) {
         e.preventDefault();
       }
     });
@@ -767,7 +807,7 @@ class NagiApp {
       case "alignCsv":
         if (this.mainEditor) {
           this.mainEditor.alignCsvInEditor();
-          this.toast("CSV / TSV を全角幅対応で縦列揃えしました");
+          this.toast(t(this.getLocale(), "toastCsvAligned"));
         }
         break;
       case "gotoLine":
@@ -778,7 +818,7 @@ class NagiApp {
         this.saveSettings();
         this.applyEditorSettingsToAll();
         this.updateToolbarStates();
-        this.toast(this.settings.showInvisibles ? "不可視文字を表示しました" : "不可視文字を非表示にしました");
+        this.toast(t(this.getLocale(), this.settings.showInvisibles ? "toastInvOn" : "toastInvOff"));
         break;
       case "toggleWrap":
         this.toggleWrap();
@@ -789,20 +829,30 @@ class NagiApp {
       case "toggleSplit":
         this.toggleSplitPane();
         break;
+      case "closeSecondaryPane":
+        if (this.mdPreviewEnabled) this.toggleMdPreview();
+        else if (this.splitEnabled) this.toggleSplitPane();
+        break;
       case "toggleMacroRec": {
         const rec = this.macroEngine.toggleRecording();
-        this.toast(rec ? "マクロ記録を開始しました" : `マクロ記録を停止しました（${this.macroEngine.getSteps().length} ステップ）`);
+        this.toast(
+          rec
+            ? t(this.getLocale(), "toastMacroRecOn")
+            : t(this.getLocale(), "toastMacroRecOff", { steps: this.macroEngine.getSteps().length })
+        );
         break;
       }
       case "fontInc":
         this.settings.fontSize = Math.min(28, this.settings.fontSize + 1);
         this.saveSettings();
         this.applyEditorSettingsToAll();
+        this.showZoomToast(this.settings.fontSize);
         break;
       case "fontDec":
         this.settings.fontSize = Math.max(10, this.settings.fontSize - 1);
         this.saveSettings();
         this.applyEditorSettingsToAll();
+        this.showZoomToast(this.settings.fontSize);
         break;
       case "cycleTheme": {
         const order: EditorTheme[] = ["midnight", "porcelain", "obsidian"];
@@ -816,7 +866,7 @@ class NagiApp {
           porcelain: "Porcelain Light",
           obsidian: "Obsidian High Contrast",
         };
-        this.toast(`テーマを「${names[next]}」に切り替えました`);
+        this.toast(t(this.getLocale(), "toastThemeSwitched", { name: names[next] }));
         break;
       }
       case "openCommandPalette":
@@ -841,13 +891,20 @@ class NagiApp {
     this.applyEditorSettingsToAll();
     this.updateToolbarStates();
     this.renderStatusBar();
+    const loc = this.getLocale();
     const label =
-      mode === "window"
-        ? "ウィンドウ幅に合わせて折り返し"
+      loc === "ja"
+        ? mode === "window"
+          ? "ウィンドウ幅に合わせて折り返し"
+          : mode === "column"
+          ? `指定桁数（${this.settings.rulerColumn} 桁）で折り返し`
+          : "折り返しなし（横スクロール）"
+        : mode === "window"
+        ? "Window Width"
         : mode === "column"
-        ? `指定桁数（${this.settings.rulerColumn} 桁）で折り返し`
-        : "折り返しなし（横スクロール）";
-    this.toast(`折り返し設定: ${label}`);
+        ? `${this.settings.rulerColumn} Columns`
+        : "Off";
+    this.toast(t(loc, "toastWrapSwitched", { label }));
   }
 
   private updateToolbarStates(): void {
@@ -955,32 +1012,11 @@ class NagiApp {
     const loc = this.getLocale();
     const bufId = await backend.createEmptyBuffer();
     const num = this.tabSeq++;
-    const tab: DocumentTab = {
+    const tab = this.createTabObject({
       id: `tab-${num}`,
       bufferId: bufId,
       title: `${t(loc, "untitledPrefix")}-${num}.txt`,
-      path: null,
-      content: "",
-      savedContent: "",
-      encoding: "UTF-8",
-      lineEnding: "CRLF",
-      language: "plaintext",
-      dirty: false,
-      isLargeFile: false,
-      totalLines: 1,
-      totalChars: 0,
-      sizeBytes: 0,
-      hadDecodeErrors: false,
-      cursorLine: 1,
-      cursorCol: 1,
-      selectionChars: 0,
-      selectionLines: 0,
-      scrollTop: 0,
-      bookmarks: [],
-      fileMtimeMs: 0,
-      externalModified: false,
-      tailEnabled: false,
-    };
+    });
     this.tabs.push(tab);
     this.switchTab(tab.id);
     this.scheduleSessionSave();
@@ -994,6 +1030,12 @@ class NagiApp {
     }
     this.activeTabId = tabId;
     this.mountActiveTab();
+    const nextTab = this.getActiveTab();
+    if (nextTab?.isLargeFile) {
+      if (this.findVisible) this.closeFindBar();
+    } else if (this.findVisible) {
+      this.syncFindHighlightAndCount();
+    }
     this.renderTabs();
     this.renderStatusBar();
     this.updateToolbarStates();
@@ -1011,10 +1053,15 @@ class NagiApp {
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const tab = this.tabs[idx];
-    if (tab.dirty && !confirm(`「${tab.title}」は未保存の変更があります。閉じますか？`)) {
+    if (
+      tab.dirty &&
+      !(await backend.confirmDialog(t(this.getLocale(), "confirmCloseDirty", { title: tab.title }), "Nagi Editor"))
+    ) {
       return;
     }
     await backend.closeBuffer(tab.bufferId);
+    this.mainEditor?.disposeTab(tabId);
+    this.splitEditor?.disposeTab(tabId);
     this.tabs.splice(idx, 1);
 
     if (this.secondaryTabId === tabId) {
@@ -1031,6 +1078,11 @@ class NagiApp {
       const next = this.tabs[Math.max(0, idx - 1)];
       this.activeTabId = next.id;
       this.mountActiveTab();
+      if (next.isLargeFile) {
+        if (this.findVisible) this.closeFindBar();
+      } else if (this.findVisible) {
+        this.syncFindHighlightAndCount();
+      }
     }
     this.renderTabs();
     this.renderStatusBar();
@@ -1067,6 +1119,9 @@ class NagiApp {
           tab.cursorCol = 1;
           this.renderStatusBar();
         },
+        onCopyNotice: (lineCount) => {
+          this.toast(t(this.getLocale(), "toastLargeCopiedLines", { count: lineCount.toLocaleString() }));
+        },
       });
       return;
     }
@@ -1086,13 +1141,23 @@ class NagiApp {
             cur.content = newContent;
             cur.dirty = cur.content !== cur.savedContent;
             cur.sizeBytes = new TextEncoder().encode(newContent).length;
+            cur.totalLines = Math.max(1, newContent.split("\n").length);
+            cur.totalChars = newContent.length;
             if (inserted) {
               this.macroEngine.record({ type: "insert", text: inserted });
+            }
+            if (!this.syncingSplit && this.splitEnabled && this.splitEditor && this.secondaryTabId === cur.id) {
+              this.syncingSplit = true;
+              try {
+                this.splitEditor.setDocument(cur.content, cur.language, cur.lineEnding, this.settings, [], true);
+              } finally {
+                this.syncingSplit = false;
+              }
             }
             this.renderTabs();
             this.updateToolbarStates();
             this.scheduleOutlineRefresh();
-            if (this.mdPreviewEnabled) this.refreshMdPreview();
+            if (this.mdPreviewEnabled) this.scheduleMdPreviewRefresh();
             this.scheduleSessionSave();
           },
           onCursorChange: (info) => {
@@ -1109,12 +1174,38 @@ class NagiApp {
           onToggleBookmark: (lineNum) => {
             this.toggleBookmarkAtLine(lineNum);
           },
-        }
+          onBookmarksSync: (lines) => {
+            const cur = this.getActiveTab();
+            if (!cur || cur.isLargeFile) return;
+            cur.bookmarks = lines;
+            this.renderStatusBar();
+            if (this.sidebarMode === "bookmarks") {
+              this.renderBookmarksSidebar();
+            }
+          },
+          onScroll: (ratio) => {
+            if (!this.mdPreviewEnabled) return;
+            const preview = this.secondaryMountEl.querySelector<HTMLElement>(".yz-md-preview");
+            if (preview) {
+              const maxScroll = Math.max(0, preview.scrollHeight - preview.clientHeight);
+              preview.scrollTop = Math.round(ratio * maxScroll);
+            }
+          },
+        },
+        tab.id,
+        tab.bookmarks
       );
-      this.mainEditor.setBookmarks(tab.bookmarks);
-    } else {
-      this.mainEditor.setDocument(tab.content, tab.language, tab.lineEnding, this.settings, tab.bookmarks);
       this.mainEditor.setScrollTop(tab.scrollTop);
+    } else {
+      this.mainEditor.switchTab(
+        tab.id,
+        tab.content,
+        tab.language,
+        tab.lineEnding,
+        this.settings,
+        tab.bookmarks,
+        tab.scrollTop
+      );
     }
     this.mainEditor.focus();
   }
@@ -1245,7 +1336,8 @@ class NagiApp {
   private mountSecondaryPane(): void {
     const secTab = this.tabs.find((t) => t.id === this.secondaryTabId);
     if (!secTab || secTab.isLargeFile) return;
-    this.secondaryTitleEl.textContent = `分割表示: ${secTab.title}`;
+    const prefix = this.getLocale() === "ja" ? "分割表示" : "Split";
+    this.secondaryTitleEl.textContent = `${prefix}: ${secTab.title}`;
 
     if (!this.splitEditor) {
       this.secondaryMountEl.innerHTML = "";
@@ -1257,15 +1349,48 @@ class NagiApp {
         this.settings,
         {
           onDocChange: (newContent) => {
-            secTab.content = newContent;
-            secTab.dirty = secTab.content !== secTab.savedContent;
+            const sec = this.tabs.find((t) => t.id === this.secondaryTabId);
+            if (!sec || sec.isLargeFile) return;
+            sec.content = newContent;
+            sec.dirty = sec.content !== sec.savedContent;
+            sec.sizeBytes = new TextEncoder().encode(newContent).length;
+            sec.totalLines = Math.max(1, newContent.split("\n").length);
+            sec.totalChars = newContent.length;
+            if (!this.syncingSplit && sec.id === this.activeTabId && this.mainEditor) {
+              this.syncingSplit = true;
+              try {
+                this.mainEditor.setDocument(
+                  sec.content,
+                  sec.language,
+                  sec.lineEnding,
+                  this.settings,
+                  sec.bookmarks,
+                  true
+                );
+              } finally {
+                this.syncingSplit = false;
+              }
+              this.renderStatusBar();
+              if (this.mdPreviewEnabled) this.scheduleMdPreviewRefresh();
+            }
             this.renderTabs();
+            this.scheduleSessionSave();
           },
           onCursorChange: () => {},
-        }
+        },
+        secTab.id,
+        []
       );
     } else {
-      this.splitEditor.setDocument(secTab.content, secTab.language, secTab.lineEnding, this.settings);
+      this.splitEditor.switchTab(
+        secTab.id,
+        secTab.content,
+        secTab.language,
+        secTab.lineEnding,
+        this.settings,
+        [],
+        0
+      );
     }
   }
 
@@ -1273,7 +1398,7 @@ class NagiApp {
 
   private async openFileFlow(): Promise<void> {
     if (isTauriRuntime()) {
-      const path = await backend.pickOpenFilePath();
+      const path = await backend.pickOpenFilePath(t(this.getLocale(), "openFileTitle"));
       if (!path) return;
       await this.openNativePath(path);
     } else {
@@ -1283,7 +1408,10 @@ class NagiApp {
 
   private async openNativePath(path: string, forcedEncoding?: TextEncoding, jumpLine?: number): Promise<void> {
     try {
-      const existing = !forcedEncoding ? this.tabs.find((t) => t.path === path) : undefined;
+      const targetKey = normalizePathKey(path);
+      const existing = !forcedEncoding
+        ? this.tabs.find((t) => t.path && normalizePathKey(t.path) === targetKey)
+        : undefined;
       if (existing) {
         this.switchTab(existing.id);
         if (jumpLine) this.jumpToLine(jumpLine);
@@ -1295,8 +1423,7 @@ class NagiApp {
       const stamp = await backend.getFileStamp(path);
       const elapsed = Math.round(performance.now() - t0);
 
-      const tab: DocumentTab = {
-        id: `tab-${this.tabSeq++}`,
+      const tab = this.createTabObject({
         bufferId: res.bufferId,
         title: res.fileName,
         path: res.path,
@@ -1305,32 +1432,29 @@ class NagiApp {
         encoding: res.encoding,
         lineEnding: res.lineEnding,
         language: detectLanguageFromFileName(res.fileName),
-        dirty: false,
         isLargeFile: res.isLargeFile,
         totalLines: res.totalLines,
         totalChars: res.totalChars,
         sizeBytes: res.sizeBytes,
         hadDecodeErrors: res.hadDecodeErrors,
-        cursorLine: 1,
-        cursorCol: 1,
-        selectionChars: 0,
-        selectionLines: 0,
-        scrollTop: 0,
-        bookmarks: [],
         fileMtimeMs: stamp.modifiedMs,
-        externalModified: false,
-        tailEnabled: false,
-      };
+      });
       this.tabs.push(tab);
       this.recordRecentFile(res.path);
       this.switchTab(tab.id);
       if (jumpLine) this.jumpToLine(jumpLine);
 
       this.toast(
-        `${res.fileName} を開きました (${res.encoding} / ${res.lineEnding} / ${formatBytes(res.sizeBytes)} / ${elapsed}ms)`
+        t(this.getLocale(), "toastOpenedFile", {
+          name: res.fileName,
+          enc: res.encoding,
+          eol: res.lineEnding,
+          size: formatBytes(res.sizeBytes),
+          ms: elapsed,
+        })
       );
     } catch (err) {
-      this.toast(`ファイルを開けませんでした: ${String(err)}`);
+      this.toast(t(this.getLocale(), "toastOpenError", { err: String(err) }));
     }
   }
 
@@ -1339,35 +1463,23 @@ class NagiApp {
     const bufId = await backend.createEmptyBuffer();
     const eol: LineEnding = raw.includes("\r\n") ? "CRLF" : raw.includes("\r") ? "CR" : "LF";
     const normalized = raw.replace(/\r\n|\r/g, "\n");
-    const tab: DocumentTab = {
-      id: `tab-${this.tabSeq++}`,
+    const tab = this.createTabObject({
       bufferId: bufId,
       title: file.name,
-      path: null,
       content: normalized,
       savedContent: normalized,
-      encoding: "UTF-8",
       lineEnding: eol,
       language: detectLanguageFromFileName(file.name),
-      dirty: false,
-      isLargeFile: false,
-      totalLines: normalized.split("\n").length,
-      totalChars: normalized.length,
       sizeBytes: file.size,
-      hadDecodeErrors: false,
-      cursorLine: 1,
-      cursorCol: 1,
-      selectionChars: 0,
-      selectionLines: 0,
-      scrollTop: 0,
-      bookmarks: [],
-      fileMtimeMs: 0,
-      externalModified: false,
-      tailEnabled: false,
-    };
+    });
     this.tabs.push(tab);
     this.switchTab(tab.id);
-    this.toast(`${file.name} を読み込みました (${formatBytes(file.size)})`);
+    this.toast(
+      t(this.getLocale(), "toastLoadedFile", {
+        name: file.name,
+        size: formatBytes(file.size),
+      })
+    );
   }
 
   private async saveActiveTab(saveAs: boolean): Promise<void> {
@@ -1377,7 +1489,7 @@ class NagiApp {
     let targetPath = tab.path;
     if (saveAs || !targetPath) {
       if (isTauriRuntime()) {
-        const picked = await backend.pickSaveFilePath(tab.title);
+        const picked = await backend.pickSaveFilePath(tab.title, t(this.getLocale(), "saveFileTitle"));
         if (!picked) return;
         targetPath = picked;
       } else {
@@ -1406,17 +1518,69 @@ class NagiApp {
         tab.fileMtimeMs = stamp.modifiedMs;
         this.recordRecentFile(tab.path);
       }
+      this.applyEditorSettingsToAll();
+      if (tab.isLargeFile && this.largeViewer) {
+        this.largeViewer.invalidateCache();
+      }
       this.updateExternalBanner();
       this.renderTabs();
       this.renderStatusBar();
       this.scheduleSessionSave();
-      this.toast(`保存しました: ${tab.title} (${tab.encoding} / ${tab.lineEnding} / ${formatBytes(written)})`);
+      this.toast(
+        t(this.getLocale(), "toastSavedFile", {
+          name: tab.title,
+          enc: tab.encoding,
+          eol: tab.lineEnding,
+          size: formatBytes(written),
+        })
+      );
     } catch (err) {
-      this.toast(`保存エラー: ${String(err)}`);
+      this.toast(t(this.getLocale(), "toastSaveError", { err: String(err) }));
     }
   }
 
   // ==================== 検索・置換バー ====================
+
+  private syncFindHighlightAndCount(): void {
+    const findQuery = document.getElementById("find-query") as HTMLInputElement | null;
+    const findCount = document.getElementById("find-count");
+    if (!this.mainEditor || !findQuery || !findCount) return;
+
+    const query = findQuery.value;
+    if (!query) {
+      this.mainEditor.setSearchHighlight(null);
+      findCount.textContent = "";
+      findCount.classList.remove("no-matches");
+      return;
+    }
+
+    this.mainEditor.setSearchHighlight({
+      query,
+      isRegex: this.findRegexOn,
+      caseSensitive: this.findCaseOn,
+    });
+
+    try {
+      const pat = this.findRegexOn ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(pat, this.findCaseOn ? "gm" : "gim");
+      const text = this.mainEditor.getContent();
+      let total = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text)) !== null) {
+        total++;
+        if (m[0].length === 0) {
+          if (re.lastIndex >= text.length) break;
+          re.lastIndex++;
+        }
+        if (total >= 50000) break;
+      }
+      findCount.textContent = total > 0 ? `${total.toLocaleString()}` : "0 / 0";
+      findCount.classList.toggle("no-matches", total === 0);
+    } catch {
+      findCount.textContent = "ERR";
+      findCount.classList.add("no-matches");
+    }
+  }
 
   private openFindBar(withReplace: boolean): void {
     this.findVisible = true;
@@ -1541,10 +1705,10 @@ class NagiApp {
     }
 
     document.getElementById("grep-pick-dir")!.addEventListener("click", async () => {
-      const picked = await backend.pickFolderPath();
+      const picked = await backend.pickFolderPath(t(loc, "sbTitleGrep"));
       if (picked) dirInput.value = picked;
       else if (!isTauriRuntime()) {
-        this.toast("フォルダ選択ダイアログは Tauri デスクトップ実行時に利用できます");
+        this.toast(t(loc, "toastTauriFolderOnly"));
       }
     });
 
@@ -1601,9 +1765,14 @@ class NagiApp {
     document.getElementById("grep-run-replace")!.addEventListener("click", async () => {
       if (!patInput.value) return;
       if (
-        !confirm(
-          `フォルダ「${dirInput.value}」内の "${patInput.value}" を "${repInput.value}" に一括置換しますか？\n（各ファイルの元の文字コード・改行コードを維持して上書きします）`
-        )
+        !(await backend.confirmDialog(
+          t(loc, "confirmGrepReplace", {
+            dir: dirInput.value,
+            pat: patInput.value,
+            rep: repInput.value,
+          }),
+          "Nagi Editor"
+        ))
       ) {
         return;
       }
@@ -1618,10 +1787,14 @@ class NagiApp {
           respectGitignore: gitCheck.checked,
         });
         this.toast(
-          `${res.modifiedFiles} ファイルで計 ${res.totalReplacements} 件を置換しました (${res.elapsedMs} ms)`
+          t(loc, "toastGrepReplaced", {
+            files: res.modifiedFiles,
+            count: res.totalReplacements,
+            ms: res.elapsedMs,
+          })
         );
       } catch (err) {
-        this.toast(`一括置換エラー: ${String(err)}`);
+        this.toast(t(loc, "toastGrepReplaceError", { err: String(err) }));
       }
     });
   }
@@ -1718,11 +1891,17 @@ class NagiApp {
       stepsEl.innerHTML = steps
         .map((st, idx) => {
           const desc =
-            st.type === "insert"
-              ? `入力: "${st.text.replace(/\n/g, "\\n")}"`
+            loc === "ja"
+              ? st.type === "insert"
+                ? `入力: "${st.text.replace(/\n/g, "\\n")}"`
+                : st.type === "transform"
+                ? `整形: ${st.op}`
+                : `置換: "${st.query}" → "${st.replacement}"`
+              : st.type === "insert"
+              ? `Insert: "${st.text.replace(/\n/g, "\\n")}"`
               : st.type === "transform"
-              ? `整形: ${st.op}`
-              : `置換: "${st.query}" → "${st.replacement}"`;
+              ? `Transform: ${st.op}`
+              : `Replace: "${st.query}" → "${st.replacement}"`;
           return `<div class="yz-macro-step">${idx + 1}. ${escapeHtml(desc)}</div>`;
         })
         .join("");
@@ -1740,23 +1919,29 @@ class NagiApp {
     });
     document.getElementById("macro-export")!.addEventListener("click", async () => {
       await navigator.clipboard.writeText(this.macroEngine.exportJson());
-      this.toast("マクロ JSON をクリップボードにコピーしました");
+      this.toast(t(loc, "toastMacroCopied"));
     });
-    document.getElementById("macro-import")!.addEventListener("click", () => {
-      const raw = prompt("読み込むマクロ JSON を貼り付けてください:");
+    document.getElementById("macro-import")!.addEventListener("click", async () => {
+      const raw = await this.showTextInputModal(
+        "Macro JSON Import",
+        t(loc, "promptMacroJson"),
+        '[{"type":"insert","text":"..."}]',
+        "Import"
+      );
       if (!raw) return;
       try {
         const n = this.macroEngine.importJson(raw);
-        this.toast(`${n} ステップのマクロを読み込みました`);
+        this.toast(t(loc, "toastMacroImported", { count: n }));
       } catch (err) {
-        this.toast(`読込エラー: ${String(err)}`);
+        this.toast(t(loc, "toastLoadError", { err: String(err) }));
       }
     });
   }
 
   private playMacro(times: number): void {
+    const loc = this.getLocale();
     if (!this.mainEditor) {
-      this.toast("巨大ファイルモードではマクロ再生は未対応です");
+      this.toast(t(loc, "toastMacroLargeUnsupported"));
       return;
     }
     const steps = this.macroEngine.getSteps();
@@ -1779,7 +1964,7 @@ class NagiApp {
         }
       }
     }
-    this.toast(`マクロを ${times} 回実行しました`);
+    this.toast(t(loc, "toastMacroPlayed", { times }));
   }
 
   private renderToolsSidebar(): void {
@@ -1848,7 +2033,7 @@ class NagiApp {
         if (!this.mainEditor) return;
         this.mainEditor.applyTextTransform(op, this.settings.tabSize);
         this.macroEngine.record({ type: "transform", op });
-        this.toast(`テキスト変換「${btn.textContent}」を実行しました`);
+        this.toast(t(loc, "toastTransformDone", { label: btn.textContent ?? "" }));
       });
     });
 
@@ -1872,35 +2057,24 @@ class NagiApp {
       const t0 = performance.now();
       const res = backend.createSyntheticLargeBuffer(500_000);
       const elapsed = Math.round(performance.now() - t0);
-      const tab: DocumentTab = {
-        id: `tab-${this.tabSeq++}`,
+      const tab = this.createTabObject({
         bufferId: res.bufferId,
         title: res.fileName,
-        path: null,
-        content: "",
-        savedContent: "",
         encoding: res.encoding,
         lineEnding: res.lineEnding,
-        language: "plaintext",
-        dirty: false,
         isLargeFile: true,
         totalLines: res.totalLines,
         totalChars: res.totalChars,
         sizeBytes: res.sizeBytes,
-        hadDecodeErrors: false,
-        cursorLine: 1,
-        cursorCol: 1,
-        selectionChars: 0,
-        selectionLines: 0,
-        scrollTop: 0,
-        bookmarks: [],
-        fileMtimeMs: 0,
-        externalModified: false,
-        tailEnabled: false,
-      };
+      });
       this.tabs.push(tab);
       this.switchTab(tab.id);
-      this.toast(`500,000 行 (${formatBytes(res.sizeBytes)}) の巨大ログを ${elapsed} ms で開きました！`);
+      this.toast(
+        t(loc, "toastLargeDemoOpened", {
+          size: formatBytes(res.sizeBytes),
+          ms: elapsed,
+        })
+      );
     });
   }
 
@@ -1965,7 +2139,7 @@ class NagiApp {
       </button>
       <button class="yz-status-item" id="st-encoding" title="${t(loc, "stEncodingTitle")}">${tab.encoding}</button>
       <button class="yz-status-item" id="st-eol" title="${t(loc, "stEolTitle")}">${tab.lineEnding}</button>
-      <button class="yz-status-item" id="st-lang" title="${t(loc, "stLangModeTitle")}">${LANGUAGE_LABELS[tab.language]}</button>
+      <button class="yz-status-item" id="st-lang" title="${t(loc, "stLangModeTitle")}">${getLanguageLabel(tab.language, loc)}</button>
       <button class="yz-status-item" id="st-ui-lang" title="${t(loc, "stUiLangTitle")}">${loc.toUpperCase()}</button>
     `;
 
@@ -2004,14 +2178,21 @@ class NagiApp {
   private openGotoLineModal(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
     this.showModal(
-      "指定行へジャンプ",
+      loc === "ja" ? "指定行へジャンプ" : "Go to Line",
       `
       <div class="yz-row">
-        <input type="number" class="yz-input" id="goto-input" min="1" max="${tab.totalLines}" value="${tab.cursorLine}" placeholder="行番号 (1〜${tab.totalLines})" />
-        <button class="yz-btn yz-btn-accent" id="goto-ok">移動</button>
+        <input type="number" class="yz-input" id="goto-input" min="1" max="${tab.totalLines}" value="${tab.cursorLine}" placeholder="${
+        loc === "ja" ? `行番号 (1〜${tab.totalLines})` : `Line number (1 - ${tab.totalLines})`
+      }" />
+        <button class="yz-btn yz-btn-accent" id="goto-ok">${loc === "ja" ? "移動" : "Go"}</button>
       </div>
-      <div style="font-size:11.5px;color:var(--text-muted);margin-top:8px;">範囲: 1 〜 ${tab.totalLines.toLocaleString()} 行</div>
+      <div style="font-size:11.5px;color:var(--text-muted);margin-top:8px;">${
+        loc === "ja"
+          ? `範囲: 1 〜 ${tab.totalLines.toLocaleString()} 行`
+          : `Range: 1 - ${tab.totalLines.toLocaleString()} lines`
+      }</div>
     `
     );
     const input = document.getElementById("goto-input") as HTMLInputElement;
@@ -2033,11 +2214,16 @@ class NagiApp {
   private openEncodingModal(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
     this.showModal(
-      `文字コードの選択（現在: ${tab.encoding}）`,
+      loc === "ja" ? `文字コードの選択（現在: ${tab.encoding}）` : `Select Encoding (Current: ${tab.encoding})`,
       `
       <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">
-        保存時の文字コードを変更、またはローカルファイルを別の文字コードで再読込できます。
+        ${
+          loc === "ja"
+            ? "保存時の文字コードを変更、またはローカルファイルを別の文字コードで再読込できます。"
+            : "Choose encoding for saving, or reopen local files with a different encoding."
+        }
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;">
         ${ALL_ENCODINGS.map(
@@ -2047,10 +2233,14 @@ class NagiApp {
               enc === tab.encoding ? "var(--accent)" : "var(--text-primary)"
             };">${enc}</span>
             <div class="yz-row">
-              <button class="yz-btn yz-btn-sm" data-enc-save="${enc}">この文字コードで保存設定</button>
+              <button class="yz-btn yz-btn-sm" data-enc-save="${enc}">${
+                loc === "ja" ? "この文字コードで保存設定" : "Set Save Encoding"
+              }</button>
               ${
                 tab.path
-                  ? `<button class="yz-btn yz-btn-sm" data-enc-reopen="${enc}">再読込</button>`
+                  ? `<button class="yz-btn yz-btn-sm" data-enc-reopen="${enc}">${
+                      loc === "ja" ? "再読込" : "Reopen"
+                    }</button>`
                   : ""
               }
             </div>
@@ -2068,17 +2258,22 @@ class NagiApp {
         this.closeModal();
         this.renderTabs();
         this.renderStatusBar();
-        this.toast(`保存時の文字コードを ${tab.encoding} に設定しました`);
+        this.toast(t(this.getLocale(), "toastEncodingSet", { enc: tab.encoding }));
       });
     });
 
     this.modalHostEl.querySelectorAll<HTMLElement>("[data-enc-reopen]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const enc = btn.dataset.encReopen as TextEncoding;
-        const path = tab.path!;
         this.closeModal();
-        await this.closeTab(tab.id);
-        await this.openNativePath(path, enc);
+        if (tab.dirty) {
+          const ok = await backend.confirmDialog(
+            t(this.getLocale(), "confirmCloseDirty", { title: tab.title }),
+            "Nagi Editor"
+          );
+          if (!ok) return;
+        }
+        await this.reloadTabFromDisk(tab, false, enc);
       });
     });
   }
@@ -2086,14 +2281,28 @@ class NagiApp {
   private openLineEndingModal(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
+    const curMark = t(loc, "currentBadge");
     this.showModal(
-      `改行コードの変換（現在: ${tab.lineEnding}）`,
+      loc === "ja" ? `改行コードの変換（現在: ${tab.lineEnding}）` : `Convert Line Endings (Current: ${tab.lineEnding})`,
       `<div style="display:flex;flex-direction:column;gap:6px;">
         ${ALL_LINE_ENDINGS.map(
           (eol) => `
           <button class="yz-cmd-item" data-eol="${eol}">
-            <span>${eol} ${eol === "CRLF" ? "(Windows 標準 \\r\\n)" : eol === "LF" ? "(Unix / macOS 標準 \\n)" : "(旧 Mac \\r)"}</span>
-            <span>${eol === tab.lineEnding ? "✓ 現在" : ""}</span>
+            <span>${eol} ${
+              loc === "ja"
+                ? eol === "CRLF"
+                  ? "(Windows 標準 \\r\\n)"
+                  : eol === "LF"
+                  ? "(Unix / macOS 標準 \\n)"
+                  : "(旧 Mac \\r)"
+                : eol === "CRLF"
+                ? "(Windows Default \\r\\n)"
+                : eol === "LF"
+                ? "(Unix / macOS \\n)"
+                : "(Classic Mac \\r)"
+            }</span>
+            <span>${eol === tab.lineEnding ? curMark : ""}</span>
           </button>
         `
         ).join("")}
@@ -2107,7 +2316,7 @@ class NagiApp {
         this.applyEditorSettingsToAll();
         this.renderTabs();
         this.renderStatusBar();
-        this.toast(`改行コードを ${tab.lineEnding} に変換しました`);
+        this.toast(t(this.getLocale(), "toastEolConverted", { eol: tab.lineEnding }));
       });
     });
   }
@@ -2115,15 +2324,30 @@ class NagiApp {
   private openLanguageModal(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
-    const entries = Object.entries(LANGUAGE_LABELS) as [LanguageId, string][];
+    const loc = this.getLocale();
+    const allLangs: LanguageId[] = [
+      "plaintext",
+      "rust",
+      "typescript",
+      "javascript",
+      "python",
+      "markdown",
+      "json",
+      "html",
+      "css",
+      "cpp",
+      "sql",
+      "xml",
+      "toml",
+    ];
     this.showModal(
-      "言語モード（シンタックスハイライト）",
+      loc === "ja" ? "言語モード（シンタックスハイライト）" : "Syntax Mode",
       `<div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
-        ${entries
+        ${allLangs
           .map(
-            ([id, label]) => `
+            (id) => `
           <button class="yz-cmd-item ${id === tab.language ? "selected" : ""}" data-lang="${id}">
-            <span>${label}</span>
+            <span>${escapeHtml(getLanguageLabel(id, loc))}</span>
           </button>
         `
           )
@@ -2144,8 +2368,9 @@ class NagiApp {
   private async openDiffModal(): Promise<void> {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
     if (tab.isLargeFile) {
-      this.toast("超巨大ファイルモードでは Diff 比較は制限されています");
+      this.toast(t(loc, "toastDiffLargeUnsupported"));
       return;
     }
 
@@ -2170,10 +2395,12 @@ class NagiApp {
       if (container) {
         container.innerHTML = `
           <div class="yz-diff-summary">
-            <span>比較元: <strong>${escapeHtml(baseLabel)}</strong> → 現在: <strong>${escapeHtml(tab.title)}</strong></span>
-            <span style="color:var(--success);">+${diff.insertions} 追加</span>
-            <span style="color:var(--danger);">-${diff.deletions} 削除</span>
-            <span style="color:var(--text-muted);">変更なし: ${diff.unchanged} 行</span>
+            <span>${loc === "ja" ? "比較元" : "Base"}: <strong>${escapeHtml(baseLabel)}</strong> → ${
+          loc === "ja" ? "現在" : "Current"
+        }: <strong>${escapeHtml(tab.title)}</strong></span>
+            <span style="color:var(--success);">+${diff.insertions} ${loc === "ja" ? "追加" : "added"}</span>
+            <span style="color:var(--danger);">-${diff.deletions} ${loc === "ja" ? "削除" : "removed"}</span>
+            <span style="color:var(--text-muted);">${loc === "ja" ? `変更なし: ${diff.unchanged} 行` : `${diff.unchanged} unchanged`}</span>
           </div>
           <div class="yz-diff-table">${rowsHtml}</div>
         `;
@@ -2181,16 +2408,18 @@ class NagiApp {
     };
 
     this.showModal(
-      "Diff 差分比較",
+      loc === "ja" ? "Diff 差分比較" : "Diff Comparison",
       `
       <div class="yz-row" style="margin-bottom:10px;">
-        <label style="font-size:12px;color:var(--text-secondary);">比較対象:</label>
+        <label style="font-size:12px;color:var(--text-secondary);">${loc === "ja" ? "比較対象:" : "Compare with:"}</label>
         <select class="yz-select" id="diff-target-select">
-          <option value="__saved__">このタブの保存済み状態（変更前）</option>
-          ${otherTabs.map((t) => `<option value="${escapeHtml(t.id)}">別タブ: ${escapeHtml(t.title)}</option>`).join("")}
+          <option value="__saved__">${loc === "ja" ? "このタブの保存済み状態（変更前）" : "Saved state of this tab"}</option>
+          ${otherTabs
+            .map((t) => `<option value="${escapeHtml(t.id)}">${loc === "ja" ? "別タブ" : "Tab"}: ${escapeHtml(t.title)}</option>`)
+            .join("")}
         </select>
       </div>
-      <div id="diff-output">計算中...</div>
+      <div id="diff-output">${loc === "ja" ? "計算中..." : "Computing diff..."}</div>
       `,
       true
     );
@@ -2198,7 +2427,7 @@ class NagiApp {
     const sel = document.getElementById("diff-target-select") as HTMLSelectElement;
     const run = async () => {
       if (sel.value === "__saved__") {
-        await renderDiff(tab.savedContent, `${tab.title}（保存済み）`);
+        await renderDiff(tab.savedContent, `${tab.title} (${loc === "ja" ? "保存済み" : "Saved"})`);
       } else {
         const target = this.tabs.find((t) => t.id === sel.value);
         if (target) await renderDiff(target.content, target.title);
@@ -2465,7 +2694,7 @@ class NagiApp {
     };
 
     document.getElementById("files-pick-btn")!.addEventListener("click", async () => {
-      const picked = await backend.pickFolderPath();
+      const picked = await backend.pickFolderPath(t(loc, "sbTitleFiles"));
       if (picked) {
         this.expandedDirs.clear();
         await loadRoot(picked);
@@ -2494,13 +2723,14 @@ class NagiApp {
     const tab = this.getActiveTab();
     if (!tab || tab.isLargeFile) return;
     const idx = tab.bookmarks.indexOf(lineNumber);
+    const loc = this.getLocale();
     if (idx >= 0) {
       tab.bookmarks.splice(idx, 1);
-      this.toast(`行 ${lineNumber} のブックマークを解除しました`);
+      this.toast(t(loc, "toastBmRemoved", { line: lineNumber }));
     } else {
       tab.bookmarks.push(lineNumber);
       tab.bookmarks.sort((a, b) => a - b);
-      this.toast(`行 ${lineNumber} にブックマークを設定しました`);
+      this.toast(t(loc, "toastBmAdded", { line: lineNumber }));
     }
     this.mainEditor?.setBookmarks(tab.bookmarks);
     this.renderStatusBar();
@@ -2512,7 +2742,7 @@ class NagiApp {
   private jumpBookmark(direction: "next" | "prev"): void {
     const tab = this.getActiveTab();
     if (!tab || tab.bookmarks.length === 0) {
-      this.toast("ブックマークが設定されていません（Ctrl+F2 で設定）");
+      this.toast(t(this.getLocale(), "toastBmEmpty"));
       return;
     }
     const sorted = [...tab.bookmarks].sort((a, b) => a - b);
@@ -2574,6 +2804,7 @@ class NagiApp {
   private async extractBookmarkedLines(): Promise<void> {
     const tab = this.getActiveTab();
     if (!tab || tab.bookmarks.length === 0) return;
+    const loc = this.getLocale();
     const lines = tab.content.split("\n");
     const extracted = [...tab.bookmarks]
       .sort((a, b) => a - b)
@@ -2582,35 +2813,20 @@ class NagiApp {
       .join("\n");
 
     const bufId = await backend.createEmptyBuffer();
-    const newTab: DocumentTab = {
-      id: `tab-${this.tabSeq++}`,
+    const prefix = loc === "ja" ? "抽出" : "Extracted";
+    const newTab = this.createTabObject({
       bufferId: bufId,
-      title: `抽出_${tab.title}`,
-      path: null,
+      title: `${prefix}_${tab.title}`,
       content: extracted,
-      savedContent: extracted,
+      savedContent: "",
       encoding: tab.encoding,
       lineEnding: tab.lineEnding,
       language: tab.language,
       dirty: true,
-      isLargeFile: false,
-      totalLines: extracted.split("\n").length,
-      totalChars: extracted.length,
-      sizeBytes: new TextEncoder().encode(extracted).length,
-      hadDecodeErrors: false,
-      cursorLine: 1,
-      cursorCol: 1,
-      selectionChars: 0,
-      selectionLines: 0,
-      scrollTop: 0,
-      bookmarks: [],
-      fileMtimeMs: 0,
-      externalModified: false,
-      tailEnabled: false,
-    };
+    });
     this.tabs.push(newTab);
     this.switchTab(newTab.id);
-    this.toast(`ブックマーク行 ${tab.bookmarks.length} 件を新しいタブに抽出しました`);
+    this.toast(t(loc, "toastBmExtracted", { count: tab.bookmarks.length }));
   }
 
   private deleteBookmarkedLines(): void {
@@ -2623,86 +2839,101 @@ class NagiApp {
       .join("\n");
     const removed = tab.bookmarks.length;
     tab.bookmarks = [];
-    this.mainEditor.setDocument(kept, tab.language, tab.lineEnding, this.settings, []);
-    tab.content = kept;
-    tab.dirty = true;
+    this.mainEditor.setBookmarks([]);
+    this.mainEditor.replaceWholeDocument(kept);
     this.renderTabs();
     this.renderStatusBar();
     this.renderBookmarksSidebar();
-    this.toast(`ブックマーク行 ${removed} 件を削除しました`);
+    this.toast(t(this.getLocale(), "toastBmDeleted", { count: removed }));
   }
 
   // ==================== 矩形ペースト・連番挿入・行頭/行末一括 ====================
 
   private async pasteRectangularFromClipboard(): Promise<void> {
     if (!this.mainEditor) return;
+    const loc = this.getLocale();
     try {
       const clip = await navigator.clipboard.readText();
       if (!clip) {
-        this.toast("クリップボードにテキストがありません");
+        this.toast(t(loc, "toastClipboardEmpty"));
         return;
       }
       const n = this.mainEditor.pasteRectangular(clip);
-      this.toast(`矩形ペーストで ${n} 行へ縦貼り付けしました`);
+      this.toast(t(loc, "toastRectPasted", { count: n }));
     } catch {
-      const manual = prompt("矩形ペーストする複数行テキストを貼り付けてください:");
+      const manual = await this.showTextInputModal(
+        t(loc, "toolsRectPaste"),
+        t(loc, "promptRectPaste"),
+        "",
+        loc === "ja" ? "貼り付け" : "Paste"
+      );
       if (manual) {
         const n = this.mainEditor.pasteRectangular(manual);
-        this.toast(`矩形ペーストで ${n} 行へ縦貼り付けしました`);
+        this.toast(t(loc, "toastRectPasted", { count: n }));
       }
     }
   }
 
   private openSequenceModal(): void {
     if (!this.mainEditor) return;
+    const loc = this.getLocale();
     this.showModal(
-      "連番の一括挿入",
+      loc === "ja" ? "連番の一括挿入" : "Insert Sequence Numbers",
       `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
-        <div class="yz-field"><label>開始番号</label><input type="number" class="yz-input" id="seq-start" value="1" /></div>
-        <div class="yz-field"><label>増分 (ステップ)</label><input type="number" class="yz-input" id="seq-step" value="1" /></div>
-        <div class="yz-field"><label>0埋め桁数 (0で無効)</label><input type="number" class="yz-input" id="seq-pad" value="3" min="0" max="12" /></div>
-        <div class="yz-field"><label>未選択時の生成行数</label><input type="number" class="yz-input" id="seq-count" value="10" min="1" max="10000" /></div>
-        <div class="yz-field"><label>接頭辞 (例: ID_)</label><input type="text" class="yz-input" id="seq-prefix" value="" /></div>
-        <div class="yz-field"><label>接尾辞 (例: : )</label><input type="text" class="yz-input" id="seq-suffix" value=". " /></div>
+        <div class="yz-field"><label>${loc === "ja" ? "開始番号" : "Start Number"}</label><input type="number" class="yz-input" id="seq-start" value="1" /></div>
+        <div class="yz-field"><label>${loc === "ja" ? "増分 (ステップ)" : "Step Increment"}</label><input type="number" class="yz-input" id="seq-step" value="1" /></div>
+        <div class="yz-field"><label>${loc === "ja" ? "0埋め桁数 (0で無効)" : "Zero-Pad Width (0 = off)"}</label><input type="number" class="yz-input" id="seq-pad" value="3" min="0" max="12" /></div>
+        <div class="yz-field"><label>${loc === "ja" ? "未選択時の生成行数" : "Lines (if no selection)"}</label><input type="number" class="yz-input" id="seq-count" value="10" min="1" max="10000" /></div>
+        <div class="yz-field"><label>${loc === "ja" ? "接頭辞 (例: ID_)" : "Prefix (e.g. ID_)"}</label><input type="text" class="yz-input" id="seq-prefix" value="" /></div>
+        <div class="yz-field"><label>${loc === "ja" ? "接尾辞 (例: : )" : "Suffix (e.g. . )"}</label><input type="text" class="yz-input" id="seq-suffix" value=". " /></div>
       </div>
       <div class="yz-row" style="justify-content:flex-end;">
-        <button class="yz-btn yz-btn-accent" id="seq-apply">連番を挿入</button>
+        <button class="yz-btn yz-btn-accent" id="seq-apply">${loc === "ja" ? "連番を挿入" : "Insert"}</button>
       </div>
     `
     );
     document.getElementById("seq-apply")!.addEventListener("click", () => {
+      const startRaw = Number((document.getElementById("seq-start") as HTMLInputElement).value);
+      const stepRaw = Number((document.getElementById("seq-step") as HTMLInputElement).value);
+      const padRaw = Number((document.getElementById("seq-pad") as HTMLInputElement).value);
+      const countRaw = Number((document.getElementById("seq-count") as HTMLInputElement).value);
       const n = this.mainEditor!.insertSequenceNumbers({
-        start: Number((document.getElementById("seq-start") as HTMLInputElement).value) || 1,
-        step: Number((document.getElementById("seq-step") as HTMLInputElement).value) || 1,
-        padWidth: Math.max(0, Number((document.getElementById("seq-pad") as HTMLInputElement).value) || 0),
-        countIfNoSelection: Math.max(1, Number((document.getElementById("seq-count") as HTMLInputElement).value) || 10),
+        start: Number.isNaN(startRaw) ? 1 : startRaw,
+        step: Number.isNaN(stepRaw) ? 1 : stepRaw,
+        padWidth: Number.isNaN(padRaw) ? 3 : Math.max(0, padRaw),
+        countIfNoSelection: Number.isNaN(countRaw) ? 10 : Math.max(1, countRaw),
         prefix: (document.getElementById("seq-prefix") as HTMLInputElement).value,
         suffix: (document.getElementById("seq-suffix") as HTMLInputElement).value,
       });
       this.closeModal();
-      this.toast(`${n} 行に連番を挿入しました`);
+      this.toast(t(this.getLocale(), "toastSeqInserted", { count: n }));
     });
   }
 
   private openPrefixSuffixModal(): void {
     if (!this.mainEditor) return;
+    const loc = this.getLocale();
     this.showModal(
-      "行頭・行末へ文字列を一括挿入",
+      loc === "ja" ? "行頭・行末へ文字列を一括挿入" : "Batch Add Prefix / Suffix",
       `
       <div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;">
-        選択範囲の各行（未選択時は全行）の行頭・行末へ指定文字列を一括追記します。
+        ${
+          loc === "ja"
+            ? "選択範囲の各行（未選択時は全行）の行頭・行末へ指定文字列を一括追記します。"
+            : "Prepends and appends text to each selected line (or all lines when nothing is selected)."
+        }
       </div>
       <div class="yz-field" style="margin-bottom:8px;">
-        <label>行頭へ挿入する文字列（例: - , &gt; , "）</label>
-        <input type="text" class="yz-input" id="ps-prefix" placeholder="例: - " />
+        <label>${loc === "ja" ? '行頭へ挿入する文字列（例: - , &gt; , "）' : 'Prefix (e.g. - , &gt; , ")'}</label>
+        <input type="text" class="yz-input" id="ps-prefix" placeholder="${loc === "ja" ? "例: - " : "e.g. - "}" />
       </div>
       <div class="yz-field" style="margin-bottom:10px;">
-        <label>行末へ挿入する文字列（例: , , ; , "）</label>
-        <input type="text" class="yz-input" id="ps-suffix" placeholder="例: ," />
+        <label>${loc === "ja" ? '行末へ挿入する文字列（例: , , ; , "）' : 'Suffix (e.g. , , ; , ")'}</label>
+        <input type="text" class="yz-input" id="ps-suffix" placeholder="${loc === "ja" ? "例: ," : "e.g. ,"}" />
       </div>
       <div class="yz-row" style="justify-content:flex-end;">
-        <button class="yz-btn yz-btn-accent" id="ps-apply">一括挿入を実行</button>
+        <button class="yz-btn yz-btn-accent" id="ps-apply">${loc === "ja" ? "一括挿入を実行" : "Apply"}</button>
       </div>
     `
     );
@@ -2712,7 +2943,7 @@ class NagiApp {
       const suffix = (document.getElementById("ps-suffix") as HTMLInputElement).value;
       const n = this.mainEditor!.insertPrefixSuffix(prefix, suffix);
       this.closeModal();
-      this.toast(`${n} 行に行頭・行末文字列を挿入しました`);
+      this.toast(t(this.getLocale(), "toastPrefixSuffixInserted", { count: n }));
     });
   }
 
@@ -2721,8 +2952,10 @@ class NagiApp {
   private async openHexModal(): Promise<void> {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
 
     let currentOffset = 0;
+    let totalBytes = 0;
     const pageSize = 4096;
 
     const loadAndRender = async () => {
@@ -2734,8 +2967,17 @@ class NagiApp {
         const res = useDisk
           ? await backend.getFileHexDump(tab.path!, currentOffset, pageSize)
           : await backend.getTextHexDump(tab.content, tab.encoding, tab.lineEnding, 16384);
+        totalBytes = res.totalBytes;
 
-        meta.textContent = `表示: ${res.offset.toLocaleString()} 〜 ${(res.offset + res.length).toLocaleString()} / 全 ${res.totalBytes.toLocaleString()} バイト（${tab.encoding} / ${tab.lineEnding}）`;
+        const prevBtn = document.getElementById("hex-prev") as HTMLButtonElement | null;
+        const nextBtn = document.getElementById("hex-next") as HTMLButtonElement | null;
+        if (prevBtn) prevBtn.disabled = currentOffset <= 0;
+        if (nextBtn) nextBtn.disabled = currentOffset + pageSize >= totalBytes;
+
+        meta.textContent =
+          loc === "ja"
+            ? `表示: ${res.offset.toLocaleString()} 〜 ${(res.offset + res.length).toLocaleString()} / 全 ${res.totalBytes.toLocaleString()} バイト（${tab.encoding} / ${tab.lineEnding}）`
+            : `Showing ${res.offset.toLocaleString()} – ${(res.offset + res.length).toLocaleString()} of ${res.totalBytes.toLocaleString()} bytes (${tab.encoding} / ${tab.lineEnding})`;
 
         const rowsHtml = res.rows
           .map((row) => {
@@ -2758,7 +3000,7 @@ class NagiApp {
               <span>00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F</span>
               <span>ASCII</span>
             </div>
-            ${rowsHtml || `<div class="yz-empty-hint">データが空です</div>`}
+            ${rowsHtml || `<div class="yz-empty-hint">${loc === "ja" ? "データが空です" : "Empty data"}</div>`}
           </div>
         `;
       } catch (err) {
@@ -2767,15 +3009,15 @@ class NagiApp {
     };
 
     this.showModal(
-      `16進バイナリダンプ — ${tab.title}`,
+      loc === "ja" ? `16進バイナリダンプ — ${tab.title}` : `Hex Binary Viewer — ${tab.title}`,
       `
       <div class="yz-row" style="justify-content:space-between;margin-bottom:8px;">
-        <span id="hex-meta" style="font-size:12px;color:var(--text-secondary);">読込中...</span>
+        <span id="hex-meta" style="font-size:12px;color:var(--text-secondary);">${loc === "ja" ? "読込中..." : "Loading..."}</span>
         ${
           tab.isLargeFile && tab.path
             ? `<div class="yz-row">
-                <button class="yz-btn yz-btn-sm" id="hex-prev">◀ 前 4KB</button>
-                <button class="yz-btn yz-btn-sm" id="hex-next">次 4KB ▶</button>
+                <button class="yz-btn yz-btn-sm" id="hex-prev">◀ ${loc === "ja" ? "前 4KB" : "Prev 4KB"}</button>
+                <button class="yz-btn yz-btn-sm" id="hex-next">${loc === "ja" ? "次 4KB" : "Next 4KB"} ▶</button>
               </div>`
             : ""
         }
@@ -2786,10 +3028,12 @@ class NagiApp {
     );
 
     document.getElementById("hex-prev")?.addEventListener("click", () => {
+      if (currentOffset <= 0) return;
       currentOffset = Math.max(0, currentOffset - pageSize);
       void loadAndRender();
     });
     document.getElementById("hex-next")?.addEventListener("click", () => {
+      if (currentOffset + pageSize >= totalBytes) return;
       currentOffset += pageSize;
       void loadAndRender();
     });
@@ -2801,8 +3045,9 @@ class NagiApp {
 
   private openCsvModal(): void {
     const tab = this.getActiveTab();
+    const loc = this.getLocale();
     if (!tab || tab.isLargeFile) {
-      this.toast("通常モードの CSV / TSV タブで利用できます");
+      this.toast(t(loc, "toastCsvNormalOnly"));
       return;
     }
 
@@ -2811,15 +3056,15 @@ class NagiApp {
     let sortAsc = true;
 
     this.showModal(
-      `CSV / TSV テーブルビュー — ${tab.title}`,
+      loc === "ja" ? `CSV / TSV テーブルビュー — ${tab.title}` : `CSV / TSV Table View — ${tab.title}`,
       `
       <div class="yz-row" style="margin-bottom:8px;flex-wrap:wrap;">
         <select class="yz-select" id="csv-delim">
-          <option value="," ${delimiter === "," ? "selected" : ""}>区切り: カンマ (CSV)</option>
-          <option value="\t" ${delimiter === "\t" ? "selected" : ""}>区切り: タブ (TSV)</option>
+          <option value="," ${delimiter === "," ? "selected" : ""}>${loc === "ja" ? "区切り: カンマ (CSV)" : "Delimiter: Comma (CSV)"}</option>
+          <option value="\t" ${delimiter === "\t" ? "selected" : ""}>${loc === "ja" ? "区切り: タブ (TSV)" : "Delimiter: Tab (TSV)"}</option>
         </select>
-        <input type="text" class="yz-input" id="csv-filter" placeholder="行データを検索フィルタ..." style="flex:1;" />
-        <button class="yz-btn yz-btn-sm yz-btn-accent" id="csv-align-btn">本文を縦列揃え整形</button>
+        <input type="text" class="yz-input" id="csv-filter" placeholder="${loc === "ja" ? "行データを検索フィルタ..." : "Filter rows..."}" style="flex:1;" />
+        <button class="yz-btn yz-btn-sm yz-btn-accent" id="csv-align-btn">${loc === "ja" ? "本文を縦列揃え整形" : "Align Columns"}</button>
       </div>
       <div id="csv-meta" style="font-size:11.5px;color:var(--text-secondary);margin-bottom:6px;"></div>
       <div class="yz-csv-wrap" id="csv-table-host"></div>
@@ -2835,7 +3080,7 @@ class NagiApp {
     const renderTable = () => {
       const rows = parseDelimitedText(tab.content, delimiter);
       if (rows.length === 0) {
-        hostEl.innerHTML = `<div class="yz-empty-hint">データがありません</div>`;
+        hostEl.innerHTML = `<div class="yz-empty-hint">${loc === "ja" ? "データがありません" : "No data"}</div>`;
         return;
       }
       const header = rows[0];
@@ -2853,15 +3098,16 @@ class NagiApp {
           const cmp =
             !Number.isNaN(na) && !Number.isNaN(nb) && va !== "" && vb !== ""
               ? na - nb
-              : va.localeCompare(vb, "ja");
+              : va.localeCompare(vb, loc === "ja" ? "ja" : "en");
           return sortAsc ? cmp : -cmp;
         });
       }
 
       const displayBody = body.slice(0, 2000);
-      metaEl.textContent = `${header.length} 列 × ${body.length.toLocaleString()} 行（ヘッダクリックで昇順/降順ソート${
-        body.length > 2000 ? " ※先頭 2,000 行を表示" : ""
-      }）`;
+      metaEl.textContent =
+        loc === "ja"
+          ? `${header.length} 列 × ${body.length.toLocaleString()} 行（ヘッダクリックで昇順/降順ソート${body.length > 2000 ? " ※先頭 2,000 行を表示" : ""}）`
+          : `${header.length} cols × ${body.length.toLocaleString()} rows (click header to sort${body.length > 2000 ? "; showing first 2,000" : ""})`;
 
       hostEl.innerHTML = `
         <table class="yz-csv-table">
@@ -2915,7 +3161,7 @@ class NagiApp {
     document.getElementById("csv-align-btn")!.addEventListener("click", () => {
       this.mainEditor?.alignCsvInEditor(delimiter);
       this.closeModal();
-      this.toast("本文を全角幅対応の縦列揃えに整形しました");
+      this.toast(t(this.getLocale(), "toastCsvAlignedModal"));
     });
 
     renderTable();
@@ -2925,29 +3171,36 @@ class NagiApp {
 
   private openKeybindingsModal(): void {
     const renderBody = () => {
+      const loc = this.getLocale();
       const preset = this.keymap.getPreset();
       const bindings = this.keymap.getBindings();
       this.showModal(
-        "キーバインド設定",
+        loc === "ja" ? "キーバインド設定" : "Keybindings & Presets",
         `
         <div class="yz-row" style="margin-bottom:10px;">
           <button class="yz-btn ${preset === "standard" ? "yz-btn-accent" : ""}" id="km-standard" style="flex:1;">
-            標準プリセット (Ctrl+R 置換 / Ctrl+G 行移動)
+            ${loc === "ja" ? "標準プリセット (Ctrl+R 置換 / Ctrl+G 行移動)" : "Standard (Ctrl+R Replace / Ctrl+G Line)"}
           </button>
           <button class="yz-btn ${preset === "classic" ? "yz-btn-accent" : ""}" id="km-classic" style="flex:1;">
-            クラシック Windows プリセット (Ctrl+G Grep / Ctrl+J 行移動)
+            ${loc === "ja" ? "クラシック Windows プリセット (Ctrl+G Grep / Ctrl+J 行移動)" : "Classic Windows (Ctrl+G Grep / Ctrl+J Line)"}
           </button>
         </div>
         <div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:8px;">
-          各行のショートカットボタンを押してから新しいキーを押すと、リアルタイムに再割り当てできます。
+          ${
+            loc === "ja"
+              ? "各行のショートカットボタンを押してから新しいキーを押すと、リアルタイムに再割り当てできます。"
+              : "Click any shortcut button and press a new key combination to rebind in real time."
+          }
         </div>
         <div id="km-list" style="display:flex;flex-direction:column;">
           ${bindings
             .map(
               (b) => `
             <div class="yz-keymap-row">
-              <span>${escapeHtml(b.label)}</span>
-              <button class="yz-btn yz-btn-sm" data-rebind="${b.command}">${escapeHtml(b.shortcut || "未設定")}</button>
+              <span>${escapeHtml(loc === "ja" ? b.label : b.labelEn)}</span>
+              <button class="yz-btn yz-btn-sm" data-rebind="${b.command}">${escapeHtml(
+                b.shortcut || (loc === "ja" ? "未設定" : "Unset")
+              )}</button>
             </div>
           `
             )
@@ -2960,11 +3213,7 @@ class NagiApp {
         this.keymap.applyPreset(p);
         this.updateToolbarStates();
         renderBody();
-        this.toast(
-          p === "classic"
-            ? "クラシック Windows キーバインドに切り替えました"
-            : "標準キーバインドに切り替えました"
-        );
+        this.toast(t(this.getLocale(), p === "classic" ? "toastKeymapClassic" : "toastKeymapStandard"));
       };
 
       document.getElementById("km-standard")!.addEventListener("click", () => switchPreset("standard"));
@@ -2973,7 +3222,7 @@ class NagiApp {
       this.modalHostEl.querySelectorAll<HTMLButtonElement>("[data-rebind]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const cmd = btn.dataset.rebind!;
-          btn.textContent = "キーを入力...";
+          btn.textContent = loc === "ja" ? "キーを入力..." : "Press key...";
           btn.classList.add("yz-btn-accent");
           document.body.dataset.capturingKey = "1";
 
@@ -2990,7 +3239,7 @@ class NagiApp {
             this.keymap.updateShortcut(cmd, combo);
             cleanup();
             renderBody();
-            this.toast(`ショートカットを ${combo} に変更しました`);
+            this.toast(t(this.getLocale(), "toastShortcutChanged", { combo }));
           };
           const cleanup = () => {
             delete document.body.dataset.capturingKey;
@@ -3006,27 +3255,29 @@ class NagiApp {
 
   private openWrapSettingsModal(): void {
     const cur = this.settings.wrapMode;
+    const loc = this.getLocale();
+    const curMark = t(loc, "currentBadge");
     this.showModal(
-      "折り返し設定",
+      loc === "ja" ? "折り返し設定" : "Word Wrap Settings",
       `
       <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">
         <button class="yz-cmd-item ${cur === "window" ? "selected" : ""}" data-wrap-mode="window">
-          <span>ウィンドウ右端に合わせて折り返す（リアルタイム追従）</span>
-          <span>${cur === "window" ? "✓ 現在" : ""}</span>
+          <span>${loc === "ja" ? "ウィンドウ右端に合わせて折り返す（リアルタイム追従）" : "Wrap at Window Edge (Real-time)"}</span>
+          <span>${cur === "window" ? curMark : ""}</span>
         </button>
         <button class="yz-cmd-item ${cur === "column" ? "selected" : ""}" data-wrap-mode="column">
-          <span>指定桁数で折り返す（固定桁モード）</span>
-          <span>${cur === "column" ? "✓ 現在" : ""}</span>
+          <span>${loc === "ja" ? "指定桁数で折り返す（固定桁モード）" : "Wrap at Fixed Column"}</span>
+          <span>${cur === "column" ? curMark : ""}</span>
         </button>
         <button class="yz-cmd-item ${cur === "none" ? "selected" : ""}" data-wrap-mode="none">
-          <span>折り返さない（横スクロール表示）</span>
-          <span>${cur === "none" ? "✓ 現在" : ""}</span>
+          <span>${loc === "ja" ? "折り返さない（横スクロール表示）" : "No Wrap (Horizontal Scroll)"}</span>
+          <span>${cur === "none" ? curMark : ""}</span>
         </button>
       </div>
       <div class="yz-row" style="border-top:1px solid var(--border);padding-top:10px;">
-        <label style="font-size:12px;color:var(--text-secondary);">指定折り返し桁数:</label>
+        <label style="font-size:12px;color:var(--text-secondary);">${loc === "ja" ? "指定折り返し桁数:" : "Wrap Column:"}</label>
         <input type="number" class="yz-input" id="wrap-col-input" value="${this.settings.rulerColumn}" min="40" max="400" style="width:90px;" />
-        <button class="yz-btn yz-btn-accent" id="wrap-col-apply">この桁数で折り返す</button>
+        <button class="yz-btn yz-btn-accent" id="wrap-col-apply">${loc === "ja" ? "この桁数で折り返す" : "Apply Column Wrap"}</button>
       </div>
     `
     );
@@ -3105,63 +3356,45 @@ class NagiApp {
             const stamp = await backend.getFileStamp(st.path);
             const useDraft = typeof st.content === "string" && !res.isLargeFile && st.content !== (res.content ?? "");
             const content = useDraft ? st.content! : res.content ?? "";
-            this.tabs.push({
-              id: `tab-${this.tabSeq++}`,
-              bufferId: res.bufferId,
-              title: res.fileName,
-              path: res.path,
-              content,
-              savedContent: res.content ?? "",
-              encoding: res.encoding,
-              lineEnding: st.lineEnding ?? res.lineEnding,
-              language: st.language ?? detectLanguageFromFileName(res.fileName),
-              dirty: useDraft,
-              isLargeFile: res.isLargeFile,
-              totalLines: res.totalLines,
-              totalChars: content.length,
-              sizeBytes: res.sizeBytes,
-              hadDecodeErrors: res.hadDecodeErrors,
-              cursorLine: st.cursorLine || 1,
-              cursorCol: 1,
-              selectionChars: 0,
-              selectionLines: 0,
-              scrollTop: 0,
-              bookmarks: Array.isArray(st.bookmarks) ? st.bookmarks : [],
-              fileMtimeMs: stamp.modifiedMs,
-              externalModified: false,
-              tailEnabled: false,
-            });
+            this.tabs.push(
+              this.createTabObject({
+                bufferId: res.bufferId,
+                title: res.fileName,
+                path: res.path,
+                content,
+                savedContent: res.content ?? "",
+                encoding: res.encoding,
+                lineEnding: st.lineEnding ?? res.lineEnding,
+                language: st.language ?? detectLanguageFromFileName(res.fileName),
+                dirty: useDraft,
+                isLargeFile: res.isLargeFile,
+                totalLines: res.totalLines,
+                totalChars: res.isLargeFile ? res.totalChars : content.length,
+                sizeBytes: res.sizeBytes,
+                hadDecodeErrors: res.hadDecodeErrors,
+                cursorLine: st.cursorLine || 1,
+                bookmarks: Array.isArray(st.bookmarks) ? st.bookmarks : [],
+                fileMtimeMs: stamp.modifiedMs,
+              })
+            );
           } catch {
             // 移動・削除済みファイルは静かにスキップ
           }
         } else if (typeof st.content === "string") {
           const bufId = await backend.createEmptyBuffer();
-          this.tabs.push({
-            id: `tab-${this.tabSeq++}`,
-            bufferId: bufId,
-            title: st.title || "無題.txt",
-            path: null,
-            content: st.content,
-            savedContent: st.content,
-            encoding: st.encoding || "UTF-8",
-            lineEnding: st.lineEnding || "CRLF",
-            language: st.language || "plaintext",
-            dirty: false,
-            isLargeFile: false,
-            totalLines: st.content.split("\n").length,
-            totalChars: st.content.length,
-            sizeBytes: new TextEncoder().encode(st.content).length,
-            hadDecodeErrors: false,
-            cursorLine: st.cursorLine || 1,
-            cursorCol: 1,
-            selectionChars: 0,
-            selectionLines: 0,
-            scrollTop: 0,
-            bookmarks: Array.isArray(st.bookmarks) ? st.bookmarks : [],
-            fileMtimeMs: 0,
-            externalModified: false,
-            tailEnabled: false,
-          });
+          this.tabs.push(
+            this.createTabObject({
+              bufferId: bufId,
+              title: st.title || `${t(this.getLocale(), "untitledPrefix")}.txt`,
+              content: st.content,
+              savedContent: st.content,
+              encoding: st.encoding || "UTF-8",
+              lineEnding: st.lineEnding || "CRLF",
+              language: st.language || "plaintext",
+              cursorLine: st.cursorLine || 1,
+              bookmarks: Array.isArray(st.bookmarks) ? st.bookmarks : [],
+            })
+          );
         }
       }
 
@@ -3197,10 +3430,13 @@ class NagiApp {
   }
 
   private openRecentFilesModal(): void {
+    const loc = this.getLocale();
     this.showModal(
-      "最近開いたファイル",
+      loc === "ja" ? "最近開いたファイル" : "Recent Files",
       this.recentFiles.length === 0
-        ? `<div class="yz-empty-hint">まだ最近開いたローカルファイルの履歴がありません。</div>`
+        ? `<div class="yz-empty-hint">${
+            loc === "ja" ? "まだ最近開いたローカルファイルの履歴がありません。" : "No recent local files yet."
+          }</div>`
         : `<div style="display:flex;flex-direction:column;gap:4px;">
             ${this.recentFiles
               .map(
@@ -3212,7 +3448,9 @@ class NagiApp {
               )
               .join("")}
             <div class="yz-row" style="justify-content:flex-end;margin-top:8px;">
-              <button class="yz-btn yz-btn-sm yz-btn-danger" id="recent-clear-btn">履歴をクリア</button>
+              <button class="yz-btn yz-btn-sm yz-btn-danger" id="recent-clear-btn">${
+                loc === "ja" ? "履歴をクリア" : "Clear History"
+              }</button>
             </div>
           </div>`
     );
@@ -3228,38 +3466,20 @@ class NagiApp {
       this.recentFiles = [];
       localStorage.removeItem(RECENT_FILES_KEY);
       this.closeModal();
-      this.toast("最近開いたファイル履歴をクリアしました");
+      this.toast(t(this.getLocale(), "toastRecentCleared"));
     });
   }
 
   private async createTabWithText(title: string, text: string, language: LanguageId = "plaintext"): Promise<void> {
     const bufId = await backend.createEmptyBuffer();
-    const tab: DocumentTab = {
-      id: `tab-${this.tabSeq++}`,
+    const tab = this.createTabObject({
       bufferId: bufId,
       title,
-      path: null,
       content: text,
-      savedContent: text,
-      encoding: "UTF-8",
-      lineEnding: "CRLF",
+      savedContent: "",
       language,
       dirty: true,
-      isLargeFile: false,
-      totalLines: text.split("\n").length,
-      totalChars: text.length,
-      sizeBytes: new TextEncoder().encode(text).length,
-      hadDecodeErrors: false,
-      cursorLine: 1,
-      cursorCol: 1,
-      selectionChars: 0,
-      selectionLines: 0,
-      scrollTop: 0,
-      bookmarks: [],
-      fileMtimeMs: 0,
-      externalModified: false,
-      tailEnabled: false,
-    };
+    });
     this.tabs.push(tab);
     this.switchTab(tab.id);
   }
@@ -3275,25 +3495,31 @@ class NagiApp {
   }
 
   private async pollExternalChanges(): Promise<void> {
-    const active = this.getActiveTab();
-    const targets = this.tabs.filter((t) => Boolean(t.path) && (t.id === active?.id || t.tailEnabled));
-    for (const tab of targets) {
-      if (!tab.path) continue;
-      const stamp = await backend.getFileStamp(tab.path);
-      if (!stamp.exists || stamp.modifiedMs === 0) continue;
-      if (tab.fileMtimeMs === 0) {
-        tab.fileMtimeMs = stamp.modifiedMs;
-        continue;
-      }
-      if (stamp.modifiedMs !== tab.fileMtimeMs) {
-        tab.fileMtimeMs = stamp.modifiedMs;
-        if (tab.tailEnabled) {
-          await this.reloadTabFromDisk(tab, true);
-        } else {
-          tab.externalModified = true;
-          if (tab.id === this.activeTabId) this.updateExternalBanner();
+    if (this.pollingExternal) return;
+    this.pollingExternal = true;
+    try {
+      const active = this.getActiveTab();
+      const targets = this.tabs.filter((t) => Boolean(t.path) && (t.id === active?.id || t.tailEnabled));
+      for (const tab of targets) {
+        if (!tab.path) continue;
+        const stamp = await backend.getFileStamp(tab.path);
+        if (!stamp.exists || stamp.modifiedMs === 0) continue;
+        if (tab.fileMtimeMs === 0) {
+          tab.fileMtimeMs = stamp.modifiedMs;
+          continue;
+        }
+        if (stamp.modifiedMs !== tab.fileMtimeMs) {
+          tab.fileMtimeMs = stamp.modifiedMs;
+          if (tab.tailEnabled) {
+            await this.reloadTabFromDisk(tab, true);
+          } else {
+            tab.externalModified = true;
+            if (tab.id === this.activeTabId) this.updateExternalBanner();
+          }
         }
       }
+    } finally {
+      this.pollingExternal = false;
     }
   }
 
@@ -3303,20 +3529,27 @@ class NagiApp {
     this.extBannerEl.classList.toggle("hidden", !show);
   }
 
-  private async reloadTabFromDisk(tab: DocumentTab, scrollBottom: boolean): Promise<void> {
+  private async reloadTabFromDisk(
+    tab: DocumentTab,
+    scrollBottom: boolean,
+    forcedEncoding?: TextEncoding
+  ): Promise<void> {
     if (!tab.path) return;
     try {
       const prevBufferId = tab.bufferId;
-      const res = await backend.openFile(tab.path, tab.encoding);
+      const res = await backend.openFile(tab.path, forcedEncoding ?? tab.encoding);
       await backend.closeBuffer(prevBufferId);
 
       tab.bufferId = res.bufferId;
       tab.content = res.content ?? "";
       tab.savedContent = res.content ?? "";
+      tab.encoding = res.encoding;
+      tab.lineEnding = res.lineEnding;
       tab.isLargeFile = res.isLargeFile;
       tab.totalLines = res.totalLines;
       tab.totalChars = res.totalChars;
       tab.sizeBytes = res.sizeBytes;
+      tab.hadDecodeErrors = res.hadDecodeErrors;
       tab.dirty = false;
       tab.externalModified = false;
 
@@ -3325,42 +3558,49 @@ class NagiApp {
           this.mountActiveTab();
           if (scrollBottom) this.largeViewer?.goToLine(tab.totalLines);
         } else if (this.mainEditor) {
-          const prevScroll = this.mainEditor.getScrollTop();
-          this.mainEditor.setDocument(tab.content, tab.language, tab.lineEnding, this.settings, tab.bookmarks);
+          this.mainEditor.setDocument(
+            tab.content,
+            tab.language,
+            tab.lineEnding,
+            this.settings,
+            tab.bookmarks,
+            !scrollBottom
+          );
           if (scrollBottom) {
             this.mainEditor.scrollToBottom();
-          } else {
-            this.mainEditor.setScrollTop(prevScroll);
           }
         }
         this.updateExternalBanner();
         this.renderTabs();
         this.renderStatusBar();
         if (this.mdPreviewEnabled) this.refreshMdPreview();
+      } else {
+        this.mainEditor?.disposeTab(tab.id);
       }
       if (!scrollBottom) {
-        this.toast(`ディスクから再読み込みしました: ${tab.title}`);
+        this.toast(t(this.getLocale(), "toastReloadedDisk", { title: tab.title }));
       }
     } catch (err) {
-      this.toast(`再読み込みエラー: ${String(err)}`);
+      this.toast(t(this.getLocale(), "toastReloadError", { err: String(err) }));
     }
   }
 
   private toggleTailMode(): void {
     const tab = this.getActiveTab();
     if (!tab) return;
+    const loc = this.getLocale();
     if (!tab.path) {
-      this.toast("Tail モードは保存済みのローカルファイルで利用できます");
+      this.toast(t(loc, "toastTailSavedOnly"));
       return;
     }
     tab.tailEnabled = !tab.tailEnabled;
     this.updateToolbarStates();
     if (tab.tailEnabled) {
-      this.toast(`Tail 自動追従モードを ON にしました（${tab.title}）`);
+      this.toast(t(loc, "toastTailOn", { title: tab.title }));
       if (tab.isLargeFile) this.largeViewer?.goToLine(tab.totalLines);
       else this.mainEditor?.scrollToBottom();
     } else {
-      this.toast("Tail 自動追従モードを OFF にしました");
+      this.toast(t(loc, "toastTailOff"));
     }
     this.renderStatusBar();
   }
@@ -3386,22 +3626,45 @@ class NagiApp {
     this.updateToolbarStates();
   }
 
+  private scheduleMdPreviewRefresh(): void {
+    if (!this.mdPreviewEnabled) return;
+    if (this.mdPreviewTimer) window.clearTimeout(this.mdPreviewTimer);
+    this.mdPreviewTimer = window.setTimeout(() => {
+      this.mdPreviewTimer = null;
+      this.refreshMdPreview();
+    }, 60);
+  }
+
   private refreshMdPreview(): void {
     if (!this.mdPreviewEnabled) return;
     const tab = this.getActiveTab();
     if (!tab) return;
-    this.secondaryTitleEl.textContent = `Markdown プレビュー — ${tab.title}`;
-    this.secondaryMountEl.innerHTML = `<article class="yz-md-preview">${renderMarkdownHtml(tab.content)}</article>`;
+    const prefix = this.getLocale() === "ja" ? "Markdown プレビュー" : "Markdown Preview";
+    this.secondaryTitleEl.textContent = `${prefix} — ${tab.title}`;
+    const html = renderMarkdownHtml(tab.content);
+    const existing = this.secondaryMountEl.querySelector<HTMLElement>(".yz-md-preview");
+    if (existing) {
+      const prevTop = existing.scrollTop;
+      existing.innerHTML = html;
+      existing.scrollTop = prevTop;
+    } else {
+      this.secondaryMountEl.innerHTML = `<article class="yz-md-preview">${html}</article>`;
+    }
   }
 
   private runJsonTool(mode: "format" | "minify" | "validate"): void {
     const tab = this.getActiveTab();
     if (!tab || !this.mainEditor || tab.isLargeFile) return;
+    const loc = this.getLocale();
 
     const res = validateAndFormatJson(tab.content, this.settings.tabSize);
     if (!res.ok) {
-      const loc = res.errorLine ? ` (行 ${res.errorLine}, 列 ${res.errorCol ?? 1})` : "";
-      this.toast(`JSON 構文エラー${loc}: ${res.errorMessage}`);
+      const locInfo = res.errorLine
+        ? loc === "ja"
+          ? ` (行 ${res.errorLine}, 列 ${res.errorCol ?? 1})`
+          : ` (Ln ${res.errorLine}, Col ${res.errorCol ?? 1})`
+        : "";
+      this.toast(t(loc, "toastJsonErr", { loc: locInfo, msg: res.errorMessage ?? "" }));
       if (res.errorLine) {
         this.mainEditor.goToLine(res.errorLine, res.errorCol ?? 1);
       }
@@ -3409,17 +3672,15 @@ class NagiApp {
     }
 
     if (mode === "validate") {
-      this.toast("JSON 構文は正常です");
+      this.toast(t(loc, "toastJsonOk"));
       return;
     }
     const next = mode === "format" ? res.formatted! : res.minified!;
-    this.mainEditor.setDocument(next, "json", tab.lineEnding, this.settings, tab.bookmarks);
-    tab.content = next;
     tab.language = "json";
-    tab.dirty = true;
+    this.mainEditor.replaceWholeDocument(next, "json");
     this.renderTabs();
     this.renderStatusBar();
-    this.toast(mode === "format" ? "JSON を綺麗に整形しました" : "JSON を 1 行に圧縮しました");
+    this.toast(t(loc, mode === "format" ? "toastJsonFormatted" : "toastJsonMinified"));
   }
 
   // ==================== タブ右クリック コンテキストメニュー ====================
@@ -3572,6 +3833,8 @@ class NagiApp {
         this.largeViewer = null;
         this.splitEditor?.destroy();
         this.splitEditor = null;
+        this.findVisible = false;
+        this.replaceVisible = false;
 
         this.renderShell();
         this.applySidebarWidth();
@@ -3596,6 +3859,7 @@ class NagiApp {
 
   private showTabContextMenu(tab: DocumentTab, x: number, y: number): void {
     this.closeContextMenu();
+    const loc = this.getLocale();
     const menu = document.createElement("div");
     menu.className = "yz-ctx-menu";
     menu.style.left = `${Math.min(x, window.innerWidth - 220)}px`;
@@ -3619,29 +3883,29 @@ class NagiApp {
       menu.appendChild(s);
     };
 
-    addItem("このタブを閉じる", () => void this.closeTab(tab.id));
+    addItem(loc === "ja" ? "このタブを閉じる" : "Close Tab", () => void this.closeTab(tab.id));
     addItem(
-      "他のタブをすべて閉じる",
+      loc === "ja" ? "他のタブをすべて閉じる" : "Close Other Tabs",
       () => void this.closeOtherTabs(tab.id),
       this.tabs.length <= 1
     );
     addItem(
-      "右側のタブをすべて閉じる",
+      loc === "ja" ? "右側のタブをすべて閉じる" : "Close Tabs to the Right",
       () => void this.closeTabsToRight(tab.id),
       this.tabs.findIndex((t) => t.id === tab.id) === this.tabs.length - 1
     );
     addSep();
     addItem(
-      "フルパスをコピー",
+      loc === "ja" ? "フルパスをコピー" : "Copy Full Path",
       async () => {
         if (!tab.path) return;
         await navigator.clipboard.writeText(tab.path);
-        this.toast("ファイルパスをコピーしました");
+        this.toast(t(this.getLocale(), "toastPathCopied"));
       },
       !tab.path
     );
     addItem(
-      "エクスプローラで表示",
+      loc === "ja" ? "エクスプローラで表示" : "Reveal in File Explorer",
       async () => {
         if (!tab.path) return;
         try {
@@ -3653,12 +3917,12 @@ class NagiApp {
       !tab.path || !isTauriRuntime()
     );
     addSep();
-    addItem("文字コードを変更 / 再読込...", () => {
+    addItem(loc === "ja" ? "文字コードを変更 / 再読込..." : "Change / Reload Encoding...", () => {
       this.switchTab(tab.id);
       this.openEncodingModal();
     });
     addItem(
-      "分割ペインで開く",
+      loc === "ja" ? "分割ペインで開く" : "Open in Split Pane",
       () => {
         this.secondaryTabId = tab.id;
         if (!this.splitEnabled || this.mdPreviewEnabled) {
@@ -3695,32 +3959,34 @@ class NagiApp {
   // ==================== フォント選択モーダル ====================
 
   private openFontModal(): void {
+    const loc = this.getLocale();
     const cur = this.settings.fontFamily || FONT_PRESETS[0].value;
+    const curMark = t(loc, "currentBadge");
     this.showModal(
-      "エディタフォント・文字サイズ",
+      loc === "ja" ? "エディタフォント・文字サイズ" : "Editor Font & Size",
       `
       <div class="yz-row" style="justify-content:space-between;margin-bottom:12px;padding:8px 10px;border-radius:8px;background:var(--bg-segment);">
-        <span style="font-size:12.5px;color:var(--text-secondary);">文字サイズ: <strong id="font-size-disp" style="color:var(--text-primary);">${this.settings.fontSize} px</strong></span>
+        <span style="font-size:12.5px;color:var(--text-secondary);">${loc === "ja" ? "文字サイズ" : "Font Size"}: <strong id="font-size-disp" style="color:var(--text-primary);">${this.settings.fontSize} px</strong></span>
         <div class="yz-row">
-          <button class="yz-btn yz-btn-sm" id="font-modal-dec">小さく</button>
-          <button class="yz-btn yz-btn-sm" id="font-modal-inc">大きく</button>
+          <button class="yz-btn yz-btn-sm" id="font-modal-dec">${loc === "ja" ? "小さく" : "Smaller"}</button>
+          <button class="yz-btn yz-btn-sm" id="font-modal-inc">${loc === "ja" ? "大きく" : "Larger"}</button>
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:12px;">
         ${FONT_PRESETS.map(
           (f, i) => `
           <button class="yz-cmd-item ${cur === f.value ? "selected" : ""}" data-font-idx="${i}">
-            <span style="font-family:${escapeHtml(f.value)};">${escapeHtml(f.label)}</span>
-            <span>${cur === f.value ? "✓ 現在" : ""}</span>
+            <span style="font-family:${escapeHtml(f.value)};">${escapeHtml(loc === "ja" ? f.label : f.labelEn)}</span>
+            <span>${cur === f.value ? curMark : ""}</span>
           </button>
         `
         ).join("")}
       </div>
       <div class="yz-field">
-        <label>カスタム font-family 指定</label>
+        <label>${loc === "ja" ? "カスタム font-family 指定" : "Custom font-family"}</label>
         <div class="yz-row">
           <input type="text" class="yz-input" id="custom-font-input" value="${escapeHtml(cur)}" />
-          <button class="yz-btn yz-btn-accent" id="custom-font-apply">適用</button>
+          <button class="yz-btn yz-btn-accent" id="custom-font-apply">${loc === "ja" ? "適用" : "Apply"}</button>
         </div>
       </div>
     `
@@ -3742,7 +4008,7 @@ class NagiApp {
       this.saveSettings();
       this.applyEditorSettingsToAll();
       this.closeModal();
-      this.toast("エディタフォントを変更しました");
+      this.toast(t(this.getLocale(), "toastFontChanged"));
     };
 
     this.modalHostEl.querySelectorAll<HTMLElement>("[data-font-idx]").forEach((btn) => {
@@ -3758,12 +4024,13 @@ class NagiApp {
   }
 
   private showModal(title: string, bodyHtml: string, wide = false): void {
+    const loc = this.getLocale();
     this.modalHostEl.innerHTML = `
       <div class="yz-modal-backdrop" id="modal-backdrop">
         <div class="yz-modal ${wide ? "yz-modal-wide" : ""}">
           <div class="yz-modal-header">
             <span>${escapeHtml(title)}</span>
-            <button class="yz-icon-btn" id="modal-close-btn" style="width:24px;height:24px;" title="閉じる">${icons.x(13)}</button>
+            <button class="yz-icon-btn" id="modal-close-btn" style="width:24px;height:24px;" title="${t(loc, "closeModalTitle")}">${icons.x(13)}</button>
           </div>
           <div class="yz-modal-body">${bodyHtml}</div>
         </div>
@@ -3776,8 +4043,66 @@ class NagiApp {
   }
 
   private closeModal(): void {
+    if (this.promptResolver) {
+      const resolve = this.promptResolver;
+      this.promptResolver = null;
+      resolve(null);
+    }
     this.modalHostEl.innerHTML = "";
     this.mainEditor?.focus();
+  }
+
+  private showTextInputModal(
+    title: string,
+    label: string,
+    placeholder: string,
+    submitLabel: string
+  ): Promise<string | null> {
+    return new Promise((resolve) => {
+      if (this.promptResolver) {
+        this.promptResolver(null);
+      }
+      this.promptResolver = resolve;
+      this.showModal(
+        title,
+        `
+        <div class="yz-field" style="margin-bottom:10px;">
+          <label>${escapeHtml(label)}</label>
+          <textarea class="yz-input" id="prompt-modal-input" rows="5" placeholder="${escapeHtml(placeholder)}" style="width:100%;height:auto;resize:vertical;padding:8px 10px;"></textarea>
+        </div>
+        <div class="yz-row" style="justify-content:flex-end;">
+          <button class="yz-btn yz-btn-ghost" id="prompt-modal-cancel">${this.getLocale() === "ja" ? "キャンセル" : "Cancel"}</button>
+          <button class="yz-btn yz-btn-accent" id="prompt-modal-ok">${escapeHtml(submitLabel)}</button>
+        </div>
+      `
+      );
+      const input = document.getElementById("prompt-modal-input") as HTMLTextAreaElement;
+      input.focus();
+      document.getElementById("prompt-modal-cancel")!.addEventListener("click", () => this.closeModal());
+      document.getElementById("prompt-modal-ok")!.addEventListener("click", () => {
+        const val = input.value;
+        const r = this.promptResolver;
+        this.promptResolver = null;
+        this.closeModal();
+        r?.(val);
+      });
+    });
+  }
+
+  private showZoomToast(size: number): void {
+    const msg = t(this.getLocale(), "toastFontSize", { size });
+    if (!this.zoomToastEl || !this.zoomToastEl.isConnected) {
+      this.zoomToastEl = document.createElement("div");
+      this.zoomToastEl.className = "yz-toast";
+      this.toastWrapEl.appendChild(this.zoomToastEl);
+    }
+    this.zoomToastEl.textContent = msg;
+    if (this.zoomToastTimer) window.clearTimeout(this.zoomToastTimer);
+    this.zoomToastTimer = window.setTimeout(() => {
+      this.zoomToastEl?.remove();
+      this.zoomToastEl = null;
+      this.zoomToastTimer = null;
+    }, 1600);
   }
 
   private toast(message: string): void {
@@ -3789,6 +4114,10 @@ class NagiApp {
       el.remove();
     }, 3200);
   }
+}
+
+function normalizePathKey(p: string): string {
+  return p.replace(/\//g, "\\").toLowerCase();
 }
 
 function escapeHtml(str: string): string {

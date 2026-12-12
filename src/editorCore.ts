@@ -37,7 +37,7 @@ import { sql } from "@codemirror/lang-sql";
 import { xml } from "@codemirror/lang-xml";
 
 import { invisibleCharsExtension } from "./invisibleChars";
-import { bookmarkExtension, setBookmarksEffect } from "./bookmarks";
+import { bookmarkExtension, extractBookmarkLines, setBookmarksEffect } from "./bookmarks";
 import { searchHighlightExtension, setSearchHighlightEffect, type SearchHighlightQuery } from "./searchHighlight";
 import { alignDelimitedColumns, detectDelimiter } from "./csvUtils";
 import type { EditorSettings, LanguageId, LineEnding, TextTransformOp } from "./types";
@@ -53,6 +53,8 @@ export interface EditorCallbacks {
     totalChars: number;
   }) => void;
   onToggleBookmark?: (lineNumber: number) => void;
+  onBookmarksSync?: (lines: number[]) => void;
+  onScroll?: (ratio: number) => void;
 }
 
 const nagiHighlightStyle = HighlightStyle.define([
@@ -145,6 +147,8 @@ function getWrapExtension(settings: EditorSettings): Extension {
 
 export class NagiCodeEditor {
   private view: EditorView;
+  private states = new Map<string, EditorState>();
+  private currentTabId: string;
   private languageComp = new Compartment();
   private wrapComp = new Compartment();
   private invisibleComp = new Compartment();
@@ -152,6 +156,8 @@ export class NagiCodeEditor {
   private fontSizeComp = new Compartment();
   private activeLineComp = new Compartment();
   private suppressChange = false;
+  private scrollRafPending = false;
+  private scrollListener: () => void;
 
   constructor(
     container: HTMLElement,
@@ -159,10 +165,48 @@ export class NagiCodeEditor {
     language: LanguageId,
     lineEnding: LineEnding,
     settings: EditorSettings,
-    private callbacks: EditorCallbacks
+    private callbacks: EditorCallbacks,
+    initialTabId = "default",
+    initialBookmarks: number[] = []
   ) {
-    const state = EditorState.create({
-      doc: initialDoc,
+    this.currentTabId = initialTabId;
+    const state = this.createEditorState(initialDoc, language, lineEnding, settings);
+
+    this.view = new EditorView({
+      state,
+      parent: container,
+    });
+    if (initialBookmarks.length > 0) {
+      this.setBookmarks(initialBookmarks);
+    }
+    this.states.set(this.currentTabId, this.view.state);
+    this.emitCursorInfo(this.view.state);
+
+    this.scrollListener = () => {
+      if (!this.callbacks.onScroll || this.scrollRafPending) return;
+      this.scrollRafPending = true;
+      requestAnimationFrame(() => {
+        this.scrollRafPending = false;
+        const dom = this.view.scrollDOM;
+        const maxScroll = dom.scrollHeight - dom.clientHeight;
+        if (maxScroll > 0) {
+          this.callbacks.onScroll?.(Math.min(1, Math.max(0, dom.scrollTop / maxScroll)));
+        } else {
+          this.callbacks.onScroll?.(0);
+        }
+      });
+    };
+    this.view.scrollDOM.addEventListener("scroll", this.scrollListener, { passive: true });
+  }
+
+  private createEditorState(
+    doc: string,
+    language: LanguageId,
+    lineEnding: LineEnding,
+    settings: EditorSettings
+  ): EditorState {
+    return EditorState.create({
+      doc,
       extensions: [
         bookmarkExtension((lineNum) => this.callbacks.onToggleBookmark?.(lineNum)),
         lineNumbers(),
@@ -216,6 +260,17 @@ export class NagiCodeEditor {
               }
             });
             this.callbacks.onDocChange(update.state.doc.toString(), inserted);
+
+            if (this.callbacks.onBookmarksSync) {
+              const prevBm = extractBookmarkLines(update.startState);
+              const nextBm = extractBookmarkLines(update.state);
+              if (
+                prevBm.length !== nextBm.length ||
+                prevBm.some((v, idx) => v !== nextBm[idx])
+              ) {
+                this.callbacks.onBookmarksSync(nextBm);
+              }
+            }
           }
           if (update.selectionSet || update.docChanged) {
             this.emitCursorInfo(update.state);
@@ -223,12 +278,6 @@ export class NagiCodeEditor {
         }),
       ],
     });
-
-    this.view = new EditorView({
-      state,
-      parent: container,
-    });
-    this.emitCursorInfo(state);
   }
 
   private emitCursorInfo(state: EditorState): void {
@@ -255,25 +304,81 @@ export class NagiCodeEditor {
     });
   }
 
+  /** タブごとの EditorState（Undo履歴・カーソル・折りたたみ）を独立保持して切替 */
+  switchTab(
+    tabId: string,
+    content: string,
+    language: LanguageId,
+    lineEnding: LineEnding,
+    settings: EditorSettings,
+    bookmarks: number[] = [],
+    scrollTop = 0
+  ): void {
+    if (this.currentTabId && this.currentTabId !== tabId) {
+      this.states.set(this.currentTabId, this.view.state);
+    }
+    this.currentTabId = tabId;
+
+    let targetState = this.states.get(tabId);
+    const needsRebuild = !targetState || targetState.doc.toString() !== content;
+    if (needsRebuild) {
+      targetState = this.createEditorState(content, language, lineEnding, settings);
+    }
+
+    this.suppressChange = true;
+    try {
+      this.view.setState(targetState!);
+      if (!needsRebuild) {
+        this.applySettings(settings, language, lineEnding);
+      }
+      this.setBookmarks(bookmarks);
+      this.states.set(tabId, this.view.state);
+      this.view.scrollDOM.scrollTop = scrollTop;
+      this.emitCursorInfo(this.view.state);
+    } finally {
+      this.suppressChange = false;
+    }
+  }
+
+  /** 閉じたタブのキャッシュ済み EditorState を破棄 */
+  disposeTab(tabId: string): void {
+    this.states.delete(tabId);
+  }
+
+  /** Undo 可能な通常トランザクションでドキュメント全体を置換（JSON整形・ブックマーク行削除用） */
+  replaceWholeDocument(newContent: string, language?: LanguageId): void {
+    const effects = language ? [this.languageComp.reconfigure(getLanguageExtension(language))] : undefined;
+    this.view.dispatch({
+      changes: { from: 0, to: this.view.state.doc.length, insert: newContent },
+      effects,
+    });
+    if (this.currentTabId) {
+      this.states.set(this.currentTabId, this.view.state);
+    }
+    this.view.focus();
+  }
+
+  /** 外部リロードや分割ペイン反映などで内容・履歴をリセット適用 */
   setDocument(
     content: string,
     language: LanguageId,
     lineEnding: LineEnding,
     settings: EditorSettings,
-    bookmarks: number[] = []
+    bookmarks: number[] = [],
+    preserveScroll = false
   ): void {
+    const prevScroll = preserveScroll ? this.view.scrollDOM.scrollTop : 0;
+    const fresh = this.createEditorState(content, language, lineEnding, settings);
     this.suppressChange = true;
     try {
-      this.view.dispatch({
-        changes: { from: 0, to: this.view.state.doc.length, insert: content },
-        selection: EditorSelection.cursor(0),
-        effects: [
-          this.languageComp.reconfigure(getLanguageExtension(language)),
-          this.invisibleComp.reconfigure(invisibleCharsExtension(settings.showInvisibles, lineEnding)),
-          setBookmarksEffect.of(bookmarks),
-        ],
-      });
-      this.view.scrollDOM.scrollTop = 0;
+      this.view.setState(fresh);
+      if (bookmarks.length > 0) {
+        this.setBookmarks(bookmarks);
+      }
+      if (this.currentTabId) {
+        this.states.set(this.currentTabId, this.view.state);
+      }
+      this.view.scrollDOM.scrollTop = prevScroll;
       this.emitCursorInfo(this.view.state);
     } finally {
       this.suppressChange = false;
@@ -650,23 +755,28 @@ export class NagiCodeEditor {
         break;
       }
       case "tabsToSpaces":
-        result = source.replace(/\t/g, " ".repeat(tabSize));
+        result = source.replace(/\t/g, " ".repeat(Math.max(1, tabSize)));
         break;
       case "spacesToTabs":
-        result = source.replace(new RegExp(" ".repeat(tabSize), "g"), "\t");
+        result = source.replace(new RegExp(" ".repeat(Math.max(1, tabSize)), "g"), "\t");
         break;
     }
 
     if (result !== source) {
+      const clampedHead = Math.min(state.selection.main.head, result.length);
       this.view.dispatch({
         changes: { from, to, insert: result },
-        selection: hasSelection ? EditorSelection.range(from, from + result.length) : state.selection,
+        selection: hasSelection
+          ? EditorSelection.range(from, from + result.length)
+          : EditorSelection.cursor(clampedHead),
       });
     }
     this.view.focus();
   }
 
   destroy(): void {
+    this.states.clear();
+    this.view.scrollDOM.removeEventListener("scroll", this.scrollListener);
     this.view.destroy();
   }
 }

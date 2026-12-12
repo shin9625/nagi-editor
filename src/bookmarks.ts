@@ -1,4 +1,4 @@
-import { RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { RangeSet, StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, GutterMarker, gutter, type DecorationSet } from "@codemirror/view";
 import { icons } from "./icons";
 
@@ -9,7 +9,7 @@ class BookmarkMarker extends GutterMarker {
     const el = document.createElement("span");
     el.className = "yz-bookmark-dot";
     el.innerHTML = icons.bookmarkSolid(11);
-    el.title = "ブックマーク（クリックで解除）";
+    el.title = "Bookmark (Ctrl+F2)";
     return el;
   }
 }
@@ -55,6 +55,24 @@ const bookmarkGutterField = StateField.define<RangeSet<GutterMarker>>({
     return value.map(tr.changes);
   },
 });
+
+/** 現在の EditorState からブックマークされている 1-based 行番号一覧を重複なし昇順で取得 */
+export function extractBookmarkLines(state: EditorState): number[] {
+  const field = state.field(bookmarkLinesField, false);
+  if (!field) return [];
+  const lines: number[] = [];
+  const iter = field.iter();
+  let lastLine = -1;
+  while (iter.value) {
+    const lineNum = state.doc.lineAt(iter.from).number;
+    if (lineNum !== lastLine) {
+      lines.push(lineNum);
+      lastLine = lineNum;
+    }
+    iter.next();
+  }
+  return lines;
+}
 
 /**
  * ブックマーク（栞）ガター拡張

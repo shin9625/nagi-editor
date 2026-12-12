@@ -56,11 +56,16 @@ export function searchHighlightExtension(): Extension {
 
         const builder = new RangeSetBuilder<Decoration>();
         const doc = view.state.doc;
+        let lastProcessedLine = 0;
 
         for (const { from, to } of view.visibleRanges) {
-          // 行境界に揃えることで、画面途中の文字へ ^ / $ が誤マッチするのを防ぐ
-          const rangeFrom = doc.lineAt(from).from;
-          const rangeTo = doc.lineAt(to).to;
+          // 行境界に揃えつつ、折りたたみ等で複数レンジが同一行を共有してもソート順違反を防ぐ
+          const startLine = Math.max(doc.lineAt(from).number, lastProcessedLine + 1);
+          const endLine = doc.lineAt(to).number;
+          if (startLine > endLine) continue;
+
+          const rangeFrom = doc.line(startLine).from;
+          const rangeTo = doc.line(endLine).to;
           const slice = doc.sliceString(rangeFrom, rangeTo);
           re.lastIndex = 0;
           let m: RegExpExecArray | null;
@@ -74,6 +79,7 @@ export function searchHighlightExtension(): Extension {
               re.lastIndex++;
             }
           }
+          lastProcessedLine = endLine;
         }
         return builder.finish();
       }

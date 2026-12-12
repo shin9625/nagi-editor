@@ -320,10 +320,15 @@ body,
   align-items: center;
   gap: 10px;
   padding: 0 12px;
-  background: var(--bg-chrome);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.032) 0%, transparent 100%), var(--bg-chrome);
+  box-shadow: var(--inner-glow);
   border-bottom: 1px solid var(--border-subtle);
   position: relative;
   z-index: 20;
+}
+
+[data-theme="porcelain"] .yz-toolbar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 100%), var(--bg-chrome);
 }
 
 .yz-toolbar-left {
@@ -367,15 +372,16 @@ body,
   flex-shrink: 0;
 }
 
-/* 中央 Xcode / Safari 調ドキュメントタイトル＆Spotlight ピル */
+/* 中央 Zed / Raycast / Safari 調ドキュメントタイトル＆コマンドピル */
 .yz-spotlight-pill {
   width: 100%;
-  max-width: 340px;
+  max-width: 356px;
   height: 28px;
   padding: 0 9px 0 11px;
   border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-segment);
+  box-shadow: var(--inner-glow);
   color: var(--text-primary);
   font-family: var(--font-ui);
   font-size: 12.5px;
@@ -386,13 +392,13 @@ body,
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
-  transition: background 0.18s var(--ease-apple), border-color 0.18s var(--ease-apple), box-shadow 0.18s;
+  transition: background 0.18s var(--ease-apple), border-color 0.18s var(--ease-apple), box-shadow 0.18s, transform 0.1s;
 }
 
 .yz-spotlight-pill:hover {
-  background: var(--bg-segment);
-  border-color: var(--border);
-  box-shadow: var(--inner-glow);
+  background: var(--bg-elevated);
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-sm), var(--inner-glow), 0 0 0 2px var(--accent-soft);
 }
 
 .yz-spotlight-pill:active {
@@ -708,6 +714,18 @@ body,
   font-weight: 550;
 }
 
+.yz-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  opacity: 0.92;
+}
+
 .yz-tab-title {
   flex: 1;
   overflow: hidden;
@@ -811,7 +829,7 @@ body,
 
 .yz-side-tab {
   height: 28px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--text-muted);
@@ -819,7 +837,8 @@ body,
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.15s var(--ease-apple), color 0.14s, box-shadow 0.15s;
+  position: relative;
+  transition: background 0.15s var(--ease-apple), color 0.14s, box-shadow 0.15s, border-color 0.15s;
 }
 
 .yz-side-tab:hover {
@@ -829,8 +848,9 @@ body,
 
 .yz-side-tab.active {
   background: var(--bg-elevated);
+  border-color: var(--border);
   color: var(--accent);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-sm), var(--inner-glow);
 }
 
 .yz-sidebar-header {
@@ -1023,8 +1043,8 @@ body,
   backdrop-filter: blur(22px) saturate(180%);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   border: 1px solid var(--border-strong);
-  box-shadow: var(--shadow-md);
-  animation: yzPopIn 0.18s var(--ease-apple);
+  box-shadow: var(--shadow-md), var(--inner-glow);
+  animation: yzPopIn 0.16s var(--ease-apple);
 }
 
 .yz-find-row {
@@ -1375,6 +1395,11 @@ body,
   background: rgba(128, 128, 148, 0.1);
 }
 
+.yz-large-row.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 .yz-large-gutter {
   width: 76px;
   padding-right: 12px;
@@ -1619,7 +1644,7 @@ button.yz-status-item:hover {
   -webkit-backdrop-filter: blur(28px) saturate(180%);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-lg), var(--inner-glow);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1735,7 +1760,7 @@ button.yz-status-item:hover {
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-md), var(--inner-glow);
   z-index: 300;
   display: flex;
   flex-direction: column;
