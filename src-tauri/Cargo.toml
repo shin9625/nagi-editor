@@ -1,6 +1,6 @@
 [package]
 name = "nagi-editor"
-version = "0.5.1"
+version = "0.5.2"
 description = "Nagi Editor — Rust + Tauri v2 製 超軽量・超高速・高機能日本語テキストエディタ"
 authors = ["shin9625"]
 license = "MIT"
