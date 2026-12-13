@@ -220,7 +220,7 @@ pub fn run_parallel_grep_replace(req: &GrepReplaceRequest) -> Result<GrepReplace
         }
         let replaced = replace_text_with_regex(&re, &internal, &req.replacement, req.is_regex);
         let encoded = encode_text(&replaced, enc, eol);
-        if fs::write(path, encoded).is_ok() {
+        if crate::buffer::write_bytes_safely(path, &encoded).is_ok() {
             modified_files.fetch_add(1, Ordering::Relaxed);
             total_replacements.fetch_add(count, Ordering::Relaxed);
         }
@@ -271,6 +271,35 @@ pub fn run_parallel_grep_replace_preview(
                         line: idx + 1,
                         before: truncate_preview_line(line, MAX_SAMPLE_CHARS),
                         after: truncate_preview_line(&after_line, MAX_SAMPLE_CHARS),
+                    });
+                }
+            }
+
+            // 改行を跨ぐ正規表現マッチ等で1行単位の走査に引っかからなかった場合のフォールバック
+            if samples.is_empty() {
+                for m in re.find_iter(&internal).take(MAX_SAMPLES_PER_FILE) {
+                    let start_line = internal[..m.start()]
+                        .bytes()
+                        .filter(|&b| b == b'\n')
+                        .count()
+                        + 1;
+                    let matched_slice = m.as_str();
+                    let replaced_slice = replace_text_with_regex(
+                        &re,
+                        matched_slice,
+                        &req.replacement,
+                        req.is_regex,
+                    );
+                    samples.push(GrepReplacePreviewLine {
+                        line: start_line,
+                        before: truncate_preview_line(
+                            &matched_slice.replace('\n', " ↵ "),
+                            MAX_SAMPLE_CHARS,
+                        ),
+                        after: truncate_preview_line(
+                            &replaced_slice.replace('\n', " ↵ "),
+                            MAX_SAMPLE_CHARS,
+                        ),
                     });
                 }
             }
@@ -591,6 +620,52 @@ mod tests {
             a_content.replace("foo", "bar")
         );
         assert_eq!(fs::read_to_string(&b_path).unwrap(), b_content);
+
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn grep_replace_preview_supports_multiline_regex_samples() {
+        let test_dir = std::env::temp_dir()
+            .join(format!("nagi_grep_multiline_preview_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).unwrap();
+
+        let target = test_dir.join("multi.txt");
+        let original = "header\nfoo\nbar\nfooter\n";
+        fs::write(&target, original).unwrap();
+
+        let req = GrepReplaceRequest {
+            root_dir: test_dir.to_string_lossy().into_owned(),
+            pattern: r"foo\nbar".to_string(),
+            replacement: "baz_qux".to_string(),
+            is_regex: true,
+            case_sensitive: true,
+            include_extensions: Some("txt".to_string()),
+            respect_gitignore: false,
+            exclude_paths: None,
+        };
+
+        let preview = run_parallel_grep_replace_preview(&req).unwrap();
+        assert_eq!(preview.total_files, 1);
+        assert_eq!(preview.total_replacements, 1);
+        assert_eq!(preview.files[0].samples.len(), 1);
+        assert_eq!(preview.files[0].samples[0].line, 2);
+        assert!(preview.files[0].samples[0].before.contains("foo"));
+        assert!(preview.files[0].samples[0].before.contains("bar"));
+        assert_eq!(preview.files[0].samples[0].after, "baz_qux");
+
+        // 実置換も安全に完了し、一時ファイル・バックアップが残らないこと
+        let replaced = run_parallel_grep_replace(&req).unwrap();
+        assert_eq!(replaced.modified_files, 1);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "header\nbaz_qux\nfooter\n");
+
+        let leftovers: Vec<String> = fs::read_dir(&test_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec!["multi.txt".to_string()]);
 
         let _ = fs::remove_dir_all(&test_dir);
     }

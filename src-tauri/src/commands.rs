@@ -183,6 +183,9 @@ fn read_text_for_diff(path_str: &str) -> Result<String, String> {
     }
     let raw = fs::read(p)
         .map_err(|e| format!("ファイルの読み込みに失敗しました ({path_str}): {e}"))?;
+    if crate::encoding::is_likely_binary(&raw) {
+        return Err(format!("バイナリファイルはテキスト差分比較できません: {path_str}"));
+    }
     let enc = detect_encoding(&raw);
     let (decoded, _) = decode_bytes(&raw, enc);
     Ok(to_internal_lf(&decoded))

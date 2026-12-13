@@ -223,12 +223,29 @@ export class LargeFileViewer {
 
       const start = this.selectionStart >= 0 ? this.selectionStart : this.activeLine;
       const end = this.selectionEnd >= start ? this.selectionEnd : start;
-      const count = Math.min(50_000, end - start + 1);
-      if (count <= 0) return;
+      if (start < 0 || end < start) return;
 
       e.preventDefault();
       try {
-        const lines = await backend.getLines(this.bufferId, start, count);
+        let lines: string[];
+        if (this.filterMatchedOnly && this.filteredLineIndices.length > 0) {
+          const targetIndices = this.filteredLineIndices
+            .filter((ln) => ln >= start && ln <= end)
+            .slice(0, 50_000);
+          if (targetIndices.length === 0) return;
+          lines = await Promise.all(
+            targetIndices.map(async (ln) => {
+              const cached = this.cache.get(ln);
+              if (cached !== undefined) return cached;
+              const fetched = await backend.getLines(this.bufferId, ln, 1);
+              return fetched[0] ?? "";
+            })
+          );
+        } else {
+          const count = Math.min(50_000, end - start + 1);
+          if (count <= 0) return;
+          lines = await backend.getLines(this.bufferId, start, count);
+        }
         await navigator.clipboard.writeText(lines.join("\n"));
         this.opts.onCopyNotice?.(lines.length);
       } catch {
@@ -370,9 +387,17 @@ export class LargeFileViewer {
     this.activeLine = idx;
     this.opts.onCursorMove(idx + 1);
 
-    const visualIdx = this.filterMatchedOnly
-      ? Math.max(0, this.filteredLineIndices.indexOf(idx))
-      : idx;
+    let visualIdx = idx;
+    if (this.filterMatchedOnly) {
+      const found = this.filteredLineIndices.indexOf(idx);
+      if (found === -1) {
+        this.filterMatchedOnly = false;
+        this.filterToggleBtn.classList.remove("yz-large-filter-active");
+        this.syncSpacerHeight();
+      } else {
+        visualIdx = found;
+      }
+    }
     const lineCount = this.getEffectiveLineCount();
     const rawHeight = Math.max(1, lineCount) * this.rowHeight;
     const height = this.scroller.clientHeight || 600;
@@ -593,10 +618,13 @@ export class LargeFileViewer {
     re.lastIndex = 0;
     let lastIdx = 0;
     let matchCount = 0;
-    while (matchCount < 200) {
+    let iterGuard = 0;
+    while (matchCount < 200 && iterGuard < 400) {
+      iterGuard += 1;
       const m = re.exec(text);
       if (!m) break;
       if (m[0].length === 0) {
+        if (re.lastIndex >= text.length) break;
         re.lastIndex += 1;
         continue;
       }

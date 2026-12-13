@@ -860,7 +860,7 @@ class NagiApp {
         await this.openDiffModal(true);
         break;
       case "printDocument":
-        window.print();
+        this.printDocument();
         break;
       case "exportMarkdownHtml":
         await this.exportMarkdownHtml();
@@ -1194,11 +1194,20 @@ class NagiApp {
         this.largeViewer.destroy();
         this.largeViewer = null;
       }
+      if (this.findVisible) this.closeFindBar();
+      this.splitEnabled = false;
+      this.mdPreviewEnabled = false;
+      this.secondaryTabId = null;
+      this.splitEditor?.destroy();
+      this.splitEditor = null;
+      this.secondaryMountEl.innerHTML = "";
+      this.secondaryPaneEl.classList.add("hidden");
+      document.getElementById("secondary-tab-select")?.classList.remove("hidden");
+      this.extBannerEl.classList.add("hidden");
       this.renderEmptyState();
       this.renderTabs();
       this.renderStatusBar();
       this.updateToolbarStates();
-      this.updateExternalBanner();
       this.scheduleSessionSave();
       return;
     }
@@ -3083,7 +3092,7 @@ class NagiApp {
             { id: "openHex", label: "16進バイナリダンプ (Hex Viewer) を開く", kbd: k("openHex"), run: () => void this.openHexModal() },
             { id: "openDiff", label: "Diff 差分比較を開く", kbd: k("openDiff"), run: () => void this.openDiffModal() },
             { id: "diffTwoFiles", label: "ディスク上の2ファイルを直接 Diff 比較...", run: () => void this.openDiffModal(true) },
-            { id: "printDocument", label: "印刷 / PDF として保存...", run: () => window.print() },
+            { id: "printDocument", label: "印刷 / PDF として保存...", run: () => this.printDocument() },
             { id: "exportMarkdownHtml", label: "Markdown を単一 HTML としてエクスポート...", run: () => void this.exportMarkdownHtml() },
             { id: "gotoLine", label: "指定行へジャンプ", kbd: k("gotoLine"), run: () => this.openGotoLineModal() },
             { id: "openKeybindings", label: "キーバインド設定 / プリセット切替", run: () => this.openKeybindingsModal() },
@@ -3135,7 +3144,7 @@ class NagiApp {
             { id: "openHex", label: "Open Hex Binary Viewer", kbd: k("openHex"), run: () => void this.openHexModal() },
             { id: "openDiff", label: "Diff Comparison", kbd: k("openDiff"), run: () => void this.openDiffModal() },
             { id: "diffTwoFiles", label: "Compare Two Files on Disk...", run: () => void this.openDiffModal(true) },
-            { id: "printDocument", label: "Print / Save as PDF...", run: () => window.print() },
+            { id: "printDocument", label: "Print / Save as PDF...", run: () => this.printDocument() },
             { id: "exportMarkdownHtml", label: "Export Markdown as Single HTML...", run: () => void this.exportMarkdownHtml() },
             { id: "gotoLine", label: "Go to Line...", kbd: k("gotoLine"), run: () => this.openGotoLineModal() },
             { id: "openKeybindings", label: "Keybindings & Presets...", run: () => this.openKeybindingsModal() },
@@ -4409,7 +4418,7 @@ class NagiApp {
     addItem(icons.goto(14), t(loc, "menuGoto"), this.keymap.getShortcut("gotoLine"), () => this.openGotoLineModal());
     addItem(icons.diff(14), t(loc, "menuDiff"), this.keymap.getShortcut("openDiff"), () => void this.openDiffModal());
     addItem(icons.diff(14), t(loc, "menuDiffFiles"), "", () => void this.openDiffModal(true));
-    addItem(icons.printer(14), t(loc, "menuPrint"), "", () => window.print());
+    addItem(icons.printer(14), t(loc, "menuPrint"), "", () => this.printDocument());
     addItem(icons.fileCode(14), t(loc, "menuExportMdHtml"), "", () => void this.exportMarkdownHtml());
     addItem(icons.hex(14), t(loc, "menuHex"), this.keymap.getShortcut("openHex"), () => void this.openHexModal());
     addItem(icons.table(14), t(loc, "menuCsv"), this.keymap.getShortcut("openCsvView"), () => this.openCsvModal());
@@ -4801,6 +4810,39 @@ class NagiApp {
     );
   }
 
+  private printDocument(): void {
+    const tab = this.getActiveTab();
+    if (!tab) return;
+    if (tab.isLargeFile) {
+      this.toast(
+        this.getLocale() === "ja"
+          ? "大容量ファイルモードでは直接印刷に未対応です"
+          : "Printing is not supported in large-file mode"
+      );
+      return;
+    }
+    const content = this.mainEditor ? this.mainEditor.getContent() : tab.content;
+    const sheet = document.createElement(this.mdPreviewEnabled ? "article" : "pre");
+    sheet.className = this.mdPreviewEnabled ? "yz-print-sheet yz-md-preview" : "yz-print-sheet";
+    if (this.mdPreviewEnabled) {
+      sheet.innerHTML = renderMarkdownHtml(content);
+    } else {
+      sheet.textContent = content;
+    }
+    document.body.appendChild(sheet);
+    document.body.classList.add("yz-printing");
+    const cleanup = () => {
+      document.body.classList.remove("yz-printing");
+      sheet.remove();
+    };
+    window.addEventListener("afterprint", cleanup, { once: true });
+    try {
+      window.print();
+    } finally {
+      cleanup();
+    }
+  }
+
   private async exportMarkdownHtml(): Promise<void> {
     const tab = this.getActiveTab();
     if (!tab) return;
@@ -4808,11 +4850,13 @@ class NagiApp {
     const content = !tab.isLargeFile && this.mainEditor ? this.mainEditor.getContent() : tab.content;
     const html = buildStandaloneMarkdownHtml(tab.title, content);
     const defaultName = `${tab.title.replace(/\.[^.]+$/, "")}.html`;
+    let savedName = defaultName;
     try {
       if (isTauriRuntime()) {
         const path = await backend.pickSaveFilePath(defaultName, t(loc, "menuExportMdHtml"));
         if (!path) return;
         await backend.writeJsonFile(path, html);
+        savedName = path.split(/[\\/]/).pop() || defaultName;
       } else {
         const blob = new Blob([html], { type: "text/html;charset=utf-8" });
         const url = URL.createObjectURL(blob);
@@ -4822,7 +4866,7 @@ class NagiApp {
         a.click();
         URL.revokeObjectURL(url);
       }
-      this.toast(t(loc, "toastMdHtmlExported"));
+      this.toast(t(loc, "toastMdHtmlExported", { name: savedName }));
     } catch (err) {
       this.toast(String(err));
     }
@@ -5149,7 +5193,9 @@ class NagiApp {
           macroSteps?: unknown[];
         };
         if (parsed.settings && typeof parsed.settings === "object") {
-          const ps = parsed.settings;
+          const ps = parsed.settings as Record<string, unknown>;
+          const clampNum = (v: unknown, min: number, max: number, fallback: number): number =>
+            typeof v === "number" && Number.isFinite(v) ? Math.round(Math.max(min, Math.min(max, v))) : fallback;
           const wrapMode: WrapMode =
             ps.wrapMode === "window" || ps.wrapMode === "column" || ps.wrapMode === "none"
               ? ps.wrapMode
@@ -5161,12 +5207,25 @@ class NagiApp {
           const locale: UiLocale =
             ps.locale === "ja" || ps.locale === "en" || ps.locale === "auto" ? ps.locale : this.settings.locale;
           this.settings = {
-            ...this.settings,
-            ...ps,
-            theme,
             locale,
-            wrapMode,
+            theme,
+            fontSize: clampNum(ps.fontSize, 10, 28, this.settings.fontSize),
+            fontFamily:
+              typeof ps.fontFamily === "string" && ps.fontFamily.trim().length > 0 && ps.fontFamily.length <= 300
+                ? ps.fontFamily
+                : this.settings.fontFamily,
+            sidebarWidth: clampNum(ps.sidebarWidth, 180, 640, this.settings.sidebarWidth),
+            tabSize: clampNum(ps.tabSize, 2, 8, this.settings.tabSize),
+            insertSpaces: typeof ps.insertSpaces === "boolean" ? ps.insertSpaces : this.settings.insertSpaces,
             wordWrap: wrapMode !== "none",
+            wrapMode,
+            showInvisibles: typeof ps.showInvisibles === "boolean" ? ps.showInvisibles : this.settings.showInvisibles,
+            showRuler: typeof ps.showRuler === "boolean" ? ps.showRuler : this.settings.showRuler,
+            rulerColumn: clampNum(ps.rulerColumn, 40, 400, this.settings.rulerColumn),
+            highlightActiveLine:
+              typeof ps.highlightActiveLine === "boolean"
+                ? ps.highlightActiveLine
+                : this.settings.highlightActiveLine,
           };
           this.saveSettings();
           this.applyTheme(this.settings.theme);
@@ -5222,7 +5281,7 @@ class NagiApp {
       if (!trigger || !body) return;
       addUserSnippet({ trigger, label, language, body });
       this.openSettingsModal();
-      this.toast(t(this.getLocale(), "toastSnippetAdded"));
+      this.toast(t(this.getLocale(), "toastSnippetAdded", { trigger }));
     });
   }
 

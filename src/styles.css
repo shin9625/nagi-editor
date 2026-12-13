@@ -2503,16 +2503,13 @@ button.yz-status-item:hover {
 }
 
 /* ==================== v0.7.0 カスタムタイトルバー / ユーティリティ / Diff / Grep / 印刷 ==================== */
-.yz-toolbar[data-tauri-drag-region] {
-  -webkit-app-region: drag;
-}
-
+/* Tauri v2 の data-tauri-drag-region のみでウィンドウドラッグを制御し、JS dblclick との競合を防ぐ */
 .yz-toolbar button,
 .yz-toolbar input,
 .yz-toolbar select,
 .yz-toolbar a,
 .yz-win-controls {
-  -webkit-app-region: no-drag;
+  user-select: none;
 }
 
 .yz-win-controls {
@@ -2649,6 +2646,10 @@ button.yz-status-item:hover {
 }
 
 /* ==================== 印刷最適化スタイル ==================== */
+.yz-print-sheet {
+  display: none;
+}
+
 @media print {
   .yz-toolbar,
   .yz-tabbar,
@@ -2665,6 +2666,35 @@ button.yz-status-item:hover {
   .yz-large-banner,
   .yz-large-results {
     display: none !important;
+  }
+
+  body.yz-printing .yz-shell {
+    display: none !important;
+  }
+
+  body.yz-printing .yz-print-sheet {
+    display: block !important;
+    margin: 0;
+    padding: 0;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: var(--font-mono);
+    font-size: 10.5pt;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible !important;
+  }
+
+  body.yz-printing .yz-print-sheet.yz-md-preview {
+    font-family: var(--font-ui);
+    white-space: normal;
+    padding: 0 !important;
+  }
+
+  body.yz-printing .yz-print-sheet.yz-md-preview pre.yz-md-pre,
+  body.yz-printing .yz-print-sheet.yz-md-preview blockquote {
+    break-inside: avoid;
   }
 
   html,

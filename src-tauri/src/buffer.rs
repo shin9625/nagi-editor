@@ -961,6 +961,19 @@ impl BufferManager {
 
         match &mut buf.storage {
             BufferStorage::Mapped(mapped) => {
+                if new_len == 0 {
+                    buf.storage = BufferStorage::Rope(Rope::new());
+                    buf.is_large_file = false;
+                    buf.original_size_bytes = 0;
+                    return Ok(TailUpdateResult {
+                        updated: true,
+                        rotated: true,
+                        total_lines: 1,
+                        total_chars: 0,
+                        size_bytes: 0,
+                        appended_text: None,
+                    });
+                }
                 let file = File::open(&path)
                     .map_err(|e| format!("ファイルを開けませんでした: {e}"))?;
                 let new_mmap = unsafe {
@@ -997,7 +1010,6 @@ impl BufferManager {
             }
             BufferStorage::Rope(rope) => {
                 if new_len > LARGE_FILE_THRESHOLD_BYTES {
-                    buf.original_size_bytes = new_len;
                     return Ok(TailUpdateResult {
                         updated: true,
                         rotated: true,
@@ -1287,6 +1299,29 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// 一時ファイルへ書き込み・sync_all後にバックアップ退避＆置換する安全なファイル上書き
+pub(crate) fn write_bytes_safely(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp_path = build_temp_path(target);
+    let write_res = (|| -> Result<(), String> {
+        let mut file = File::create(&tmp_path)
+            .map_err(|e| format!("一時ファイルの作成に失敗しました: {e}"))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("ファイルの書き込みに失敗しました: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("ファイルのフラッシュに失敗しました: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = replace_file_with_temp(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn replace_file_with_temp(tmp: &Path, target: &Path) -> Result<(), String> {
     if !target.exists() {
         return fs::rename(tmp, target)
@@ -1568,6 +1603,48 @@ mod tests {
         assert_eq!(rotated.total_lines, 3);
         let check_rot = mgr.get_lines(&opened.buffer_id, 0, 2).unwrap();
         assert_eq!(check_rot, vec!["rotated-line-0", "rotated-line-1"]);
+
+        mgr.close_buffer(&opened.buffer_id).unwrap();
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn mapped_buffer_tail_handles_zero_byte_truncation() {
+        let test_dir =
+            std::env::temp_dir().join(format!("nagi_tail_zero_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).unwrap();
+        let path = test_dir.join("app.log");
+        let path_str = path.to_string_lossy().into_owned();
+
+        let mut initial = String::with_capacity(2_200_000);
+        let pad = "Y".repeat(1500);
+        for i in 0..1500 {
+            initial.push_str(&format!("entry-{i:04}: {pad}\n"));
+        }
+        fs::write(&path, initial.as_bytes()).unwrap();
+
+        let mgr = BufferManager::default();
+        let opened = mgr.open_file(&path_str, Some(TextEncoding::Utf8)).unwrap();
+        assert!(opened.is_large_file);
+
+        // 0 バイトファイルへのローテーション（Windowsではリネーム＋空ファイル作成で模擬）
+        let archive = test_dir.join("app.log.1");
+        fs::rename(&path, &archive).unwrap();
+        fs::write(&path, b"").unwrap();
+
+        let res = mgr.poll_tail_update(&opened.buffer_id).unwrap();
+        assert!(res.updated);
+        assert!(res.rotated);
+        assert_eq!(res.total_lines, 1);
+        assert_eq!(res.total_chars, 0);
+        assert_eq!(res.size_bytes, 0);
+
+        // その後 0 バイトから追記されても正常に追従できること
+        fs::write(&path, "new-entry\n").unwrap();
+        let res2 = mgr.poll_tail_update(&opened.buffer_id).unwrap();
+        assert!(res2.updated);
+        assert_eq!(res2.total_lines, 2);
 
         mgr.close_buffer(&opened.buffer_id).unwrap();
         let _ = fs::remove_dir_all(&test_dir);
