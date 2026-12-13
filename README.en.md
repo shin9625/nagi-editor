@@ -25,7 +25,7 @@ Files over 2 MB automatically switch to the Rust **zero-copy `mmap` + sparse lin
 ![Nagi Editor — 500,000 lines (66.45 MB) in Rope Virtual Engine with 79 ms search](docs/images/screenshot-largefile.png)
 
 ### 3. Clean Modern UI & Comfortable Writing Experience
-A distraction-free, refined interface with 3 built-in themes (**Midnight Dark / Porcelain Light / Obsidian**), **live 2-pane Markdown preview**, **real-time viewport word wrap**, **floating Find & Replace card (`Ctrl+F` / `Ctrl+R`)**, and **Focus Mode (`F11`)**.
+Integrated custom titlebar and distraction-free interface with 4 built-in themes (**Midnight Dark / Porcelain Light / Kinari Warm Paper / Obsidian**), **Quick Open (`Ctrl+P` / `@symbol`)**, **Unified Settings (`Ctrl+,`) & Portable JSON**, **Character & 400-char Manuscript Stats**, **Tab-expanded Snippets**, **live 2-pane Markdown preview & Single HTML Export**, **Print / PDF layout**, and **Focus Mode (`F11`)**.
 
 ![Nagi Editor — Porcelain Light Theme & 2-Pane Live Markdown Preview](docs/images/screenshot-porcelain.png)
 
@@ -33,8 +33,8 @@ A distraction-free, refined interface with 3 built-in themes (**Midnight Dark / 
 - **Installer Language Selector & Bilingual UI (English / 日本語)**: Choose English or Japanese right in the Windows installer, auto-detect OS language on launch, and switch anytime with one click (`EN / JA` in the status bar or `Ctrl+Shift+P`).
 - **Auto Encoding Detection & Conversion**: `UTF-8`, `UTF-8-BOM`, `Shift_JIS (CP932)`, `EUC-JP`, `UTF-16LE`, `UTF-16BE`, `ISO-2022-JP`, plus `CRLF` / `LF` / `CR` / mixed line ending detection and conversion.
 - **Invisible Character Rendering**: Visualize full-width spaces (`□`), half-width spaces, tabs, line breaks, and `[EOF]` in real time.
-- **Multi-Core Parallel Folder Grep & Batch Replace**: Powered by Rust `ignore` + `rayon`. Automatically detects mixed encodings across folders and replaces text while preserving each file's original encoding and line endings.
-- **Developer & Data Utilities**: CSV/TSV sortable table view & full-width-aware column alignment, line bookmarks (`Ctrl+F2` / `F2`) with bookmarked-line extraction, rectangular selection & multi-cursor, Hex viewer, JSON formatter/validator, Diff comparison, Tail mode (auto-reload logs), Outline panel, Folder tree, and Keyboard macros.
+- **Multi-Core Parallel Folder Grep & Dry-Run Replace Preview**: Powered by Rust `ignore` + `rayon`. Grouped file tree results with match highlights, dry-run preview modal with per-file exclusion before batch replace, and encoding/EOL preservation.
+- **Developer & Data Utilities**: Incremental Tail mode (`mmap` O(delta) append), character-level inline Diff & 2-file disk comparison, YAML / Shell / PowerShell syntax highlighting, Tab-expanded snippets, Print / PDF & Markdown HTML export, CSV/TSV table view & alignment, Hex viewer, JSON tools, Outline, and Keyboard macros.
 
 ### 5. Offline-First & Strict Security Design
 - **Zero Telemetry / Zero Network Calls**: Your files, edits, and preferences never leave your machine.
@@ -70,11 +70,11 @@ Every official binary is built automatically on GitHub Actions from this public 
 
 1. **GitHub SLSA Build Provenance Attestation**:
    ```powershell
-   gh attestation verify .\nagi-editor-v0.5.2-windows-x64-portable.zip --repo shin9625/nagi-editor
+   gh attestation verify .\nagi-editor-v0.7.0-windows-x64-portable.zip --repo shin9625/nagi-editor
    ```
 2. **SHA-256 Checksum** (compare with `SHA256SUMS.txt` in the release assets):
    ```powershell
-   Get-FileHash .\nagi-editor-v0.5.2-windows-x64-portable.zip -Algorithm SHA256
+   Get-FileHash .\nagi-editor-v0.7.0-windows-x64-portable.zip -Algorithm SHA256
    ```
 3. **Build from Source**: Follow the build steps below to compile `.exe` directly on your own machine.
 

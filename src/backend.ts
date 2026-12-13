@@ -7,6 +7,7 @@ import type {
   DiffResult,
   DirEntryItem,
   FileMetaStamp,
+  GrepReplacePreviewResponse,
   GrepReplaceRequest,
   GrepReplaceResponse,
   GrepRequest,
@@ -16,7 +17,9 @@ import type {
   LineEnding,
   OpenFileResult,
   OutlineItem,
+  TailUpdateResult,
   TextEncoding,
+  WorkspaceFileItem,
 } from "./types";
 
 /** Tauri デスクトップ環境で動作しているか判定 */
@@ -250,6 +253,62 @@ export const backend = {
     throw new Error("フォルダ横断の一括置換は Tauri デスクトップ実行時に利用できます。");
   },
 
+  async grepReplacePreview(request: GrepReplaceRequest): Promise<GrepReplacePreviewResponse> {
+    if (isTauriRuntime()) {
+      return invoke<GrepReplacePreviewResponse>("grep_replace_preview", { request });
+    }
+    throw new Error("フォルダ横断の置換プレビューは Tauri デスクトップ実行時に利用できます。");
+  },
+
+  async listWorkspaceFiles(rootDir: string, maxFiles?: number): Promise<WorkspaceFileItem[]> {
+    if (isTauriRuntime()) {
+      return invoke<WorkspaceFileItem[]>("list_workspace_files", {
+        rootDir,
+        maxFiles: maxFiles ?? null,
+      });
+    }
+    return [];
+  },
+
+  async readJsonFile(path: string): Promise<string> {
+    if (isTauriRuntime()) {
+      return invoke<string>("read_json_file", { path });
+    }
+    // 非 Tauri ブラウザ時は File 選択による簡易フォールバック
+    return new Promise<string>((resolve, reject) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) {
+          reject(new Error("ファイルが選択されませんでした。"));
+          return;
+        }
+        try {
+          resolve(await file.text());
+        } catch (err) {
+          reject(err);
+        }
+      };
+      input.click();
+    });
+  },
+
+  async writeJsonFile(path: string, content: string): Promise<void> {
+    if (isTauriRuntime()) {
+      return invoke("write_json_file", { path, content });
+    }
+    // 非 Tauri ブラウザ時はダウンロードとして保存
+    const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = path.split(/[\\/]/).pop() || "nagi-settings.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+
   async getOutline(text: string, language: string): Promise<OutlineItem[]> {
     if (isTauriRuntime()) {
       return invoke<OutlineItem[]>("get_outline", { text, language });
@@ -269,6 +328,20 @@ export const backend = {
       return invoke<DiffResult>("diff_against_disk", { bufferId, currentText });
     }
     throw new Error("ディスクとの直接 Diff は Tauri デスクトップ実行時に利用できます。");
+  },
+
+  async diffTwoFiles(pathA: string, pathB: string): Promise<DiffResult> {
+    if (isTauriRuntime()) {
+      return invoke<DiffResult>("diff_two_files", { pathA, pathB });
+    }
+    throw new Error("ディスク上の2ファイル比較は Tauri デスクトップ実行時に利用できます。");
+  },
+
+  async pollTailUpdate(bufferId: string): Promise<TailUpdateResult> {
+    if (isTauriRuntime() && !bufferId.startsWith("web-")) {
+      return invoke<TailUpdateResult>("poll_tail_update", { bufferId });
+    }
+    return { updated: false, rotated: false, totalLines: 0, totalChars: 0, sizeBytes: 0 };
   },
 
   async listDirectory(dirPath: string): Promise<DirEntryItem[]> {

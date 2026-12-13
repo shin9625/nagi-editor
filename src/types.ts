@@ -9,7 +9,7 @@ export type TextEncoding =
 
 export type LineEnding = "CRLF" | "LF" | "CR" | "MIXED";
 
-export type EditorTheme = "midnight" | "porcelain" | "obsidian";
+export type EditorTheme = "midnight" | "porcelain" | "kinari" | "obsidian";
 
 export type LanguageId =
   | "plaintext"
@@ -24,7 +24,10 @@ export type LanguageId =
   | "cpp"
   | "sql"
   | "xml"
-  | "toml";
+  | "toml"
+  | "yaml"
+  | "shell"
+  | "powershell";
 
 export interface OpenFileResult {
   bufferId: string;
@@ -100,12 +103,42 @@ export interface GrepReplaceRequest {
   caseSensitive: boolean;
   includeExtensions?: string | null;
   respectGitignore: boolean;
+  excludePaths?: string[] | null;
 }
 
 export interface GrepReplaceResponse {
   modifiedFiles: number;
   totalReplacements: number;
   elapsedMs: number;
+}
+
+export interface GrepReplacePreviewLine {
+  line: number;
+  before: string;
+  after: string;
+}
+
+export interface GrepReplacePreviewFile {
+  path: string;
+  fileName: string;
+  replacementCount: number;
+  encoding: string;
+  samples: GrepReplacePreviewLine[];
+}
+
+export interface GrepReplacePreviewResponse {
+  files: GrepReplacePreviewFile[];
+  totalFiles: number;
+  totalReplacements: number;
+  truncated: boolean;
+  elapsedMs: number;
+}
+
+export interface WorkspaceFileItem {
+  path: string;
+  relPath: string;
+  fileName: string;
+  sizeBytes: number;
 }
 
 export interface OutlineItem {
@@ -115,11 +148,34 @@ export interface OutlineItem {
   level: number;
 }
 
+export interface InlineDiffSpan {
+  tag: "equal" | "insert" | "delete";
+  text: string;
+}
+
 export interface DiffLine {
   tag: "equal" | "insert" | "delete";
   oldLine: number | null;
   newLine: number | null;
   content: string;
+  inlineChanges?: InlineDiffSpan[];
+}
+
+export interface TailUpdateResult {
+  updated: boolean;
+  rotated: boolean;
+  totalLines: number;
+  totalChars: number;
+  sizeBytes: number;
+  appendedText?: string | null;
+}
+
+export interface UserSnippet {
+  id: string;
+  trigger: string;
+  label: string;
+  body: string;
+  language?: LanguageId | "all";
 }
 
 export interface DiffResult {
@@ -186,6 +242,7 @@ export interface DocumentTab {
   fileMtimeMs: number;
   externalModified: boolean;
   tailEnabled: boolean;
+  pinned?: boolean;
 }
 
 export interface EditorSettings {
@@ -249,6 +306,9 @@ export const LANGUAGE_LABELS: Record<LanguageId, string> = {
   sql: "SQL",
   xml: "XML",
   toml: "TOML / INI",
+  yaml: "YAML",
+  shell: "Shell / Bash",
+  powershell: "PowerShell",
 };
 
 export function getLanguageLabel(lang: LanguageId, locale: "ja" | "en"): string {
@@ -307,6 +367,17 @@ export function detectLanguageFromFileName(fileName: string): LanguageId {
     case "cfg":
     case "conf":
       return "toml";
+    case "yml":
+    case "yaml":
+      return "yaml";
+    case "sh":
+    case "bash":
+    case "zsh":
+      return "shell";
+    case "ps1":
+    case "psm1":
+    case "psd1":
+      return "powershell";
     default:
       return "plaintext";
   }

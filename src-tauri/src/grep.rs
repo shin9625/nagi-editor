@@ -3,6 +3,7 @@ use ignore::WalkBuilder;
 use rayon::prelude::*;
 use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -52,6 +53,8 @@ pub struct GrepReplaceRequest {
     pub case_sensitive: bool,
     pub include_extensions: Option<String>,
     pub respect_gitignore: bool,
+    #[serde(default)]
+    pub exclude_paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +62,34 @@ pub struct GrepReplaceRequest {
 pub struct GrepReplaceResponse {
     pub modified_files: usize,
     pub total_replacements: usize,
+    pub elapsed_ms: u128,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepReplacePreviewLine {
+    pub line: usize,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepReplacePreviewFile {
+    pub path: String,
+    pub file_name: String,
+    pub encoding: String,
+    pub replacement_count: usize,
+    pub samples: Vec<GrepReplacePreviewLine>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrepReplacePreviewResponse {
+    pub files: Vec<GrepReplacePreviewFile>,
+    pub total_files: usize,
+    pub total_replacements: usize,
+    pub truncated: bool,
     pub elapsed_ms: u128,
 }
 
@@ -168,6 +199,118 @@ pub fn run_parallel_grep(req: &GrepRequest) -> Result<GrepResponse, String> {
 /// フォルダ横断一括置換（元の文字コード・改行コードを保持したまま置換！）
 pub fn run_parallel_grep_replace(req: &GrepReplaceRequest) -> Result<GrepReplaceResponse, String> {
     let start = Instant::now();
+    let (re, files) = prepare_replace_context(req)?;
+
+    let modified_files = AtomicUsize::new(0);
+    let total_replacements = AtomicUsize::new(0);
+
+    files.par_iter().for_each(|path| {
+        let Ok(raw) = fs::read(path) else { return };
+        if is_likely_binary(&raw) {
+            return;
+        }
+        let enc = detect_encoding(&raw);
+        let (text, _) = decode_bytes(&raw, enc);
+        let eol = detect_line_ending(&text);
+        // CRLF 環境でも $ が \r の前（行末）に正しくマッチするよう LF 正規化してから置換
+        let internal = to_internal_lf(&text);
+        let count = re.find_iter(&internal).count();
+        if count == 0 {
+            return;
+        }
+        let replaced = replace_text_with_regex(&re, &internal, &req.replacement, req.is_regex);
+        let encoded = encode_text(&replaced, enc, eol);
+        if fs::write(path, encoded).is_ok() {
+            modified_files.fetch_add(1, Ordering::Relaxed);
+            total_replacements.fetch_add(count, Ordering::Relaxed);
+        }
+    });
+
+    Ok(GrepReplaceResponse {
+        modified_files: modified_files.load(Ordering::Relaxed),
+        total_replacements: total_replacements.load(Ordering::Relaxed),
+        elapsed_ms: start.elapsed().as_millis(),
+    })
+}
+
+/// フォルダ横断一括置換の事前ドライランプレビュー（ファイル書き込みは一切行わない）
+pub fn run_parallel_grep_replace_preview(
+    req: &GrepReplaceRequest,
+) -> Result<GrepReplacePreviewResponse, String> {
+    const MAX_PREVIEW_FILES: usize = 300;
+    const MAX_SAMPLES_PER_FILE: usize = 5;
+    const MAX_SAMPLE_CHARS: usize = 240;
+
+    let start = Instant::now();
+    let (re, files) = prepare_replace_context(req)?;
+
+    let mut preview_files: Vec<GrepReplacePreviewFile> = files
+        .par_iter()
+        .filter_map(|path| {
+            let raw = fs::read(path).ok()?;
+            if is_likely_binary(&raw) {
+                return None;
+            }
+            let enc = detect_encoding(&raw);
+            let (text, _) = decode_bytes(&raw, enc);
+            let internal = to_internal_lf(&text);
+            let replacement_count = re.find_iter(&internal).count();
+            if replacement_count == 0 {
+                return None;
+            }
+
+            let mut samples = Vec::new();
+            for (idx, line) in internal.lines().enumerate() {
+                if samples.len() >= MAX_SAMPLES_PER_FILE {
+                    break;
+                }
+                if re.find(line).is_some() {
+                    let after_line =
+                        replace_text_with_regex(&re, line, &req.replacement, req.is_regex);
+                    samples.push(GrepReplacePreviewLine {
+                        line: idx + 1,
+                        before: truncate_preview_line(line, MAX_SAMPLE_CHARS),
+                        after: truncate_preview_line(&after_line, MAX_SAMPLE_CHARS),
+                    });
+                }
+            }
+
+            let path_str = path.to_string_lossy().into_owned();
+            let file_name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path_str.clone());
+
+            Some(GrepReplacePreviewFile {
+                path: path_str,
+                file_name,
+                encoding: enc.as_str().to_string(),
+                replacement_count,
+                samples,
+            })
+        })
+        .collect();
+
+    preview_files.sort_by(|a, b| a.path.cmp(&b.path));
+    let total_files = preview_files.len();
+    let total_replacements = preview_files.iter().map(|f| f.replacement_count).sum();
+    let truncated = preview_files.len() > MAX_PREVIEW_FILES;
+    if truncated {
+        preview_files.truncate(MAX_PREVIEW_FILES);
+    }
+
+    Ok(GrepReplacePreviewResponse {
+        files: preview_files,
+        total_files,
+        total_replacements,
+        truncated,
+        elapsed_ms: start.elapsed().as_millis(),
+    })
+}
+
+fn prepare_replace_context(
+    req: &GrepReplaceRequest,
+) -> Result<(regex::Regex, Vec<PathBuf>), String> {
     if req.pattern.is_empty() {
         return Err("検索文字列を入力してください".to_string());
     }
@@ -190,43 +333,67 @@ pub fn run_parallel_grep_replace(req: &GrepReplaceRequest) -> Result<GrepReplace
         .map_err(|e| format!("正規表現が不正です: {e}"))?;
 
     let exts = parse_extensions(req.include_extensions.as_deref());
-    let files = collect_target_files(root, &exts, req.respect_gitignore);
+    let mut files = collect_target_files(root, &exts, req.respect_gitignore);
 
-    let modified_files = AtomicUsize::new(0);
-    let total_replacements = AtomicUsize::new(0);
+    if let Some(excludes) = req.exclude_paths.as_ref() {
+        if !excludes.is_empty() {
+            let exclude_set: HashSet<String> = excludes
+                .iter()
+                .map(|p| normalize_path_for_compare(Path::new(p)))
+                .collect();
+            files.retain(|path| !exclude_set.contains(&normalize_path_for_compare(path)));
+        }
+    }
 
-    files.par_iter().for_each(|path| {
-        let Ok(raw) = fs::read(path) else { return };
-        if is_likely_binary(&raw) {
-            return;
-        }
-        let enc = detect_encoding(&raw);
-        let (text, _) = decode_bytes(&raw, enc);
-        let eol = detect_line_ending(&text);
-        // CRLF 環境でも $ が \r の前（行末）に正しくマッチするよう LF 正規化してから置換
-        let internal = to_internal_lf(&text);
-        let count = re.find_iter(&internal).count();
-        if count == 0 {
-            return;
-        }
-        let replaced = if req.is_regex {
-            re.replace_all(&internal, req.replacement.as_str()).into_owned()
-        } else {
-            re.replace_all(&internal, regex::NoExpand(&req.replacement))
-                .into_owned()
-        };
-        let encoded = encode_text(&replaced, enc, eol);
-        if fs::write(path, encoded).is_ok() {
-            modified_files.fetch_add(1, Ordering::Relaxed);
-            total_replacements.fetch_add(count, Ordering::Relaxed);
-        }
-    });
+    Ok((re, files))
+}
 
-    Ok(GrepReplaceResponse {
-        modified_files: modified_files.load(Ordering::Relaxed),
-        total_replacements: total_replacements.load(Ordering::Relaxed),
-        elapsed_ms: start.elapsed().as_millis(),
-    })
+fn replace_text_with_regex(
+    re: &regex::Regex,
+    text: &str,
+    replacement: &str,
+    is_regex: bool,
+) -> String {
+    if is_regex {
+        re.replace_all(text, replacement).into_owned()
+    } else {
+        re.replace_all(text, regex::NoExpand(replacement))
+            .into_owned()
+    }
+}
+
+fn truncate_preview_line(line: &str, max_chars: usize) -> String {
+    if line.chars().count() > max_chars {
+        let take_len = max_chars.saturating_sub(1);
+        format!("{}…", line.chars().take(take_len).collect::<String>())
+    } else {
+        line.to_string()
+    }
+}
+
+fn normalize_path_for_compare(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy().into_owned();
+    #[cfg(target_os = "windows")]
+    let cleaned = if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        stripped.to_string()
+    } else {
+        raw
+    };
+    #[cfg(not(target_os = "windows"))]
+    let cleaned = raw;
+
+    let unified = cleaned.replace('\\', "/");
+    #[cfg(target_os = "windows")]
+    {
+        unified.to_ascii_lowercase()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        unified
+    }
 }
 
 fn parse_extensions(ext_str: Option<&str>) -> Vec<String> {
@@ -352,6 +519,78 @@ mod tests {
         .unwrap();
         assert_eq!(res_limited.hits.len(), 2);
         assert!(res_limited.truncated);
+
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn grep_replace_preview_does_not_modify_files_and_respects_exclude_paths() {
+        let test_dir =
+            std::env::temp_dir().join(format!("nagi_grep_preview_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).unwrap();
+
+        let a_path = test_dir.join("a.txt");
+        let long_prefix = "x".repeat(250);
+        let a_content = format!(
+            "line1 foo\nline2 foo\nline3 foo\nline4 foo\nline5 foo\nline6 {long_prefix} foo\n"
+        );
+        fs::write(&a_path, &a_content).unwrap();
+
+        let b_path = test_dir.join("b.txt");
+        let b_content = "keep foo untouched\n";
+        fs::write(&b_path, b_content).unwrap();
+
+        let c_path = test_dir.join("c.txt");
+        fs::write(&c_path, "no match here\n").unwrap();
+
+        let req = GrepReplaceRequest {
+            root_dir: test_dir.to_string_lossy().into_owned(),
+            pattern: "foo".to_string(),
+            replacement: "bar".to_string(),
+            is_regex: false,
+            case_sensitive: true,
+            include_extensions: Some("txt".to_string()),
+            respect_gitignore: false,
+            exclude_paths: Some(vec![b_path.to_string_lossy().replace('\\', "/")]),
+        };
+
+        let preview = run_parallel_grep_replace_preview(&req).unwrap();
+        assert_eq!(preview.total_files, 1);
+        assert_eq!(preview.total_replacements, 6);
+        assert!(!preview.truncated);
+        assert_eq!(preview.files.len(), 1);
+        assert_eq!(preview.files[0].file_name, "a.txt");
+        assert_eq!(preview.files[0].replacement_count, 6);
+        // サンプルは最大5件まで
+        assert_eq!(preview.files[0].samples.len(), 5);
+        assert_eq!(preview.files[0].samples[0].line, 1);
+        assert_eq!(preview.files[0].samples[0].before, "line1 foo");
+        assert_eq!(preview.files[0].samples[0].after, "line1 bar");
+
+        // プレビューはファイルを一切変更しないこと
+        assert_eq!(fs::read_to_string(&a_path).unwrap(), a_content);
+        assert_eq!(fs::read_to_string(&b_path).unwrap(), b_content);
+
+        // 240文字切り詰め確認（6行目が対象になるケース）
+        let long_req = GrepReplaceRequest {
+            pattern: format!("{long_prefix} foo"),
+            replacement: "bar".to_string(),
+            ..req.clone()
+        };
+        let long_preview = run_parallel_grep_replace_preview(&long_req).unwrap();
+        assert_eq!(long_preview.files[0].samples.len(), 1);
+        assert!(long_preview.files[0].samples[0].before.chars().count() <= 240);
+
+        // 実置換でも exclude_paths のファイルはスキップされること
+        let replace_res = run_parallel_grep_replace(&req).unwrap();
+        assert_eq!(replace_res.modified_files, 1);
+        assert_eq!(replace_res.total_replacements, 6);
+        assert_eq!(
+            fs::read_to_string(&a_path).unwrap(),
+            a_content.replace("foo", "bar")
+        );
+        assert_eq!(fs::read_to_string(&b_path).unwrap(), b_content);
 
         let _ = fs::remove_dir_all(&test_dir);
     }

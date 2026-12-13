@@ -1,10 +1,15 @@
-use crate::buffer::{BufferManager, BufferSearchResult, BufferStats, OpenFileResult};
+use crate::buffer::{BufferManager, BufferSearchResult, BufferStats, OpenFileResult, TailUpdateResult};
 use crate::diff::{compute_diff, DiffResult};
-use crate::encoding::{LineEnding, TextEncoding};
-use crate::fs_tree::{list_directory_entries, DirEntryItem};
+use crate::encoding::{
+    decode_bytes, detect_encoding, to_internal_lf, LineEnding, TextEncoding,
+};
+use crate::fs_tree::{
+    list_directory_entries, list_workspace_files as collect_workspace_files, DirEntryItem,
+    WorkspaceFileItem,
+};
 use crate::grep::{
-    run_parallel_grep, run_parallel_grep_replace, GrepReplaceRequest, GrepReplaceResponse,
-    GrepRequest, GrepResponse,
+    run_parallel_grep, run_parallel_grep_replace, run_parallel_grep_replace_preview,
+    GrepReplacePreviewResponse, GrepReplaceRequest, GrepReplaceResponse, GrepRequest, GrepResponse,
 };
 use crate::hex::{read_file_hex_dump, text_to_hex_dump, HexDumpResult};
 use crate::outline::{parse_outline, OutlineItem};
@@ -131,6 +136,15 @@ pub async fn grep_replace_folder(
 }
 
 #[tauri::command]
+pub async fn grep_replace_preview(
+    request: GrepReplaceRequest,
+) -> Result<GrepReplacePreviewResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || run_parallel_grep_replace_preview(&request))
+        .await
+        .map_err(|e| format!("並列Grep置換プレビューの実行に失敗しました: {e}"))?
+}
+
+#[tauri::command]
 pub fn get_outline(text: String, language: String) -> Vec<OutlineItem> {
     parse_outline(&text, &language)
 }
@@ -154,9 +168,97 @@ pub fn diff_against_disk(
     Ok(compute_diff(&disk_text, &target_text))
 }
 
+fn read_text_for_diff(path_str: &str) -> Result<String, String> {
+    const MAX_DIFF_FILE_BYTES: u64 = 32 * 1024 * 1024;
+    let p = Path::new(path_str);
+    if !p.exists() || !p.is_file() {
+        return Err(format!("比較対象ファイルが存在しません: {path_str}"));
+    }
+    let meta = fs::metadata(p)
+        .map_err(|e| format!("ファイル情報の取得に失敗しました ({path_str}): {e}"))?;
+    if meta.len() > MAX_DIFF_FILE_BYTES {
+        return Err(format!(
+            "比較対象ファイルサイズが上限(32MB)を超えています: {path_str}"
+        ));
+    }
+    let raw = fs::read(p)
+        .map_err(|e| format!("ファイルの読み込みに失敗しました ({path_str}): {e}"))?;
+    let enc = detect_encoding(&raw);
+    let (decoded, _) = decode_bytes(&raw, enc);
+    Ok(to_internal_lf(&decoded))
+}
+
+#[tauri::command]
+pub async fn diff_two_files(path_a: String, path_b: String) -> Result<DiffResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let text_a = read_text_for_diff(&path_a)?;
+        let text_b = read_text_for_diff(&path_b)?;
+        Ok(compute_diff(&text_a, &text_b))
+    })
+    .await
+    .map_err(|e| format!("2ファイルDiff比較の実行に失敗しました: {e}"))?
+}
+
+#[tauri::command]
+pub fn poll_tail_update(
+    state: State<'_, BufferManager>,
+    buffer_id: String,
+) -> Result<TailUpdateResult, String> {
+    state.poll_tail_update(&buffer_id)
+}
+
 #[tauri::command]
 pub fn list_directory(dir_path: String) -> Result<Vec<DirEntryItem>, String> {
     list_directory_entries(&dir_path)
+}
+
+#[tauri::command]
+pub async fn list_workspace_files(
+    root_dir: String,
+    max_files: Option<usize>,
+) -> Result<Vec<WorkspaceFileItem>, String> {
+    let limit = max_files.unwrap_or(5000);
+    tauri::async_runtime::spawn_blocking(move || collect_workspace_files(&root_dir, limit))
+        .await
+        .map_err(|e| format!("ワークスペースファイル一覧の取得に失敗しました: {e}"))?
+}
+
+/// ポータブル設定 JSON 読込（安全のため上限 4MB）
+#[tauri::command]
+pub fn read_json_file(path: String) -> Result<String, String> {
+    const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
+    let p = Path::new(&path);
+    if !p.exists() || !p.is_file() {
+        return Err(format!("JSONファイルが存在しません: {path}"));
+    }
+    let meta = fs::metadata(p)
+        .map_err(|e| format!("ファイル情報の取得に失敗しました: {e}"))?;
+    if meta.len() > MAX_JSON_BYTES {
+        return Err(format!(
+            "JSONファイルサイズが上限(4MB)を超えています: {} bytes",
+            meta.len()
+        ));
+    }
+    let bytes = fs::read(p).map_err(|e| format!("JSONファイルの読み込みに失敗しました: {e}"))?;
+    if bytes.len() as u64 > MAX_JSON_BYTES {
+        return Err("JSONファイルサイズが上限(4MB)を超えています".to_string());
+    }
+    String::from_utf8(bytes)
+        .map_err(|e| format!("JSONファイルをUTF-8として解釈できませんでした: {e}"))
+}
+
+/// ポータブル設定 JSON 書込（親ディレクトリ自動作成・UTF-8）
+#[tauri::command]
+pub fn write_json_file(path: String, content: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    if let Some(parent) = p.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("親ディレクトリの作成に失敗しました: {e}"))?;
+        }
+    }
+    fs::write(p, content.as_bytes())
+        .map_err(|e| format!("JSONファイルの書き込みに失敗しました: {e}"))
 }
 
 #[tauri::command]

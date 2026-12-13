@@ -14,6 +14,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
   HighlightStyle,
+  StreamLanguage,
   bracketMatching,
   foldGutter,
   foldKeymap,
@@ -21,7 +22,7 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
+import { closeBrackets, closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { highlightSelectionMatches, selectNextOccurrence } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
 
@@ -40,6 +41,8 @@ import { invisibleCharsExtension } from "./invisibleChars";
 import { bookmarkExtension, extractBookmarkLines, setBookmarksEffect } from "./bookmarks";
 import { searchHighlightExtension, setSearchHighlightEffect, type SearchHighlightQuery } from "./searchHighlight";
 import { alignDelimitedColumns, detectDelimiter } from "./csvUtils";
+import { icons } from "./icons";
+import { createSnippetExtension } from "./snippets";
 import type { EditorSettings, LanguageId, LineEnding, TextTransformOp } from "./types";
 
 export interface EditorCallbacks {
@@ -65,7 +68,7 @@ const nagiHighlightStyle = HighlightStyle.define([
   { tag: [t.definition(t.name), t.separator], color: "var(--syn-ident)" },
   { tag: [t.typeName, t.className, t.number, t.changed, t.annotation, t.modifier, t.self, t.namespace], color: "var(--syn-type)" },
   { tag: [t.operator, t.url, t.escape, t.regexp, t.link, t.special(t.string)], color: "var(--syn-operator)" },
-  { tag: [t.meta, t.comment], color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [t.meta, t.comment], color: "var(--syn-comment)" },
   { tag: t.strong, fontWeight: "bold" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },
@@ -76,6 +79,116 @@ const nagiHighlightStyle = HighlightStyle.define([
   { tag: t.attributeName, color: "var(--syn-type)" },
   { tag: t.invalid, color: "var(--danger)", textDecoration: "underline wavy" },
 ]);
+
+const yamlLang = StreamLanguage.define({
+  token(stream) {
+    if (stream.sol()) {
+      if (stream.match(/^(?:---|\.\.\.)(?:\s|$)/)) return "meta";
+    }
+    if (stream.eatSpace()) return null;
+    if (stream.peek() === "#") {
+      stream.skipToEnd();
+      return "comment";
+    }
+    if (stream.match(/^"(?:[^"\\]|\\.)*"/) || stream.match(/^'(?:[^']|'')*'/)) {
+      return "string";
+    }
+    if (stream.match(/^-\s+/)) return "operator";
+    if (stream.match(/^[A-Za-z0-9_.-]+(?=\s*:)/)) {
+      return "keyword";
+    }
+    if (stream.match(/^[:[\]{},&*!|>?]/)) return "operator";
+    if (stream.match(/^(?:true|false|null|~|yes|no)\b/i)) return "atom";
+    if (stream.match(/^-?\d+(?:\.\d+)?\b/)) return "number";
+    stream.next();
+    return null;
+  },
+});
+
+const SHELL_KEYWORDS = new Set([
+  "if", "then", "else", "elif", "fi", "case", "esac", "for", "select",
+  "while", "until", "do", "done", "in", "function", "return", "exit",
+  "export", "local", "readonly", "declare", "typeset", "unset", "echo",
+  "printf", "source", "alias", "shift", "trap", "break", "continue",
+]);
+
+const shellLang = StreamLanguage.define({
+  token(stream) {
+    if (stream.eatSpace()) return null;
+    if (stream.peek() === "#") {
+      stream.skipToEnd();
+      return "comment";
+    }
+    if (stream.match(/^"(?:[^"\\]|\\.)*"/) || stream.match(/^'[^']*'/)) {
+      return "string";
+    }
+    if (stream.match(/^\$\{[^}]+\}/) || stream.match(/^\$[A-Za-z0-9_@*#?$!-]+/)) {
+      return "variableName";
+    }
+    if (stream.match(/^-?\d+(?:\.\d+)?\b/)) return "number";
+    if (stream.match(/^[A-Za-z_][A-Za-z0-9_-]*/)) {
+      const word = stream.current();
+      return SHELL_KEYWORDS.has(word) ? "keyword" : null;
+    }
+    if (stream.match(/^(?:&&|\|\||>>|<<|[|&;<>()=])/)) return "operator";
+    stream.next();
+    return null;
+  },
+});
+
+const PS_KEYWORDS = new Set([
+  "function", "filter", "param", "begin", "process", "end", "if", "elseif",
+  "else", "switch", "foreach", "for", "while", "do", "until", "break",
+  "continue", "return", "throw", "try", "catch", "finally", "trap",
+  "class", "enum", "using", "in", "exit",
+]);
+
+const powershellLang = StreamLanguage.define<{ inBlockComment: boolean }>({
+  startState() {
+    return { inBlockComment: false };
+  },
+  token(stream, state) {
+    if (state.inBlockComment) {
+      while (!stream.eol()) {
+        if (stream.match("#>")) {
+          state.inBlockComment = false;
+          break;
+        }
+        stream.next();
+      }
+      return "comment";
+    }
+    if (stream.eatSpace()) return null;
+    if (stream.match("<#")) {
+      state.inBlockComment = true;
+      return "comment";
+    }
+    if (stream.peek() === "#") {
+      stream.skipToEnd();
+      return "comment";
+    }
+    if (stream.match(/^"(?:[^"`]|`.)*"/) || stream.match(/^'(?:[^']|'')*'/)) {
+      return "string";
+    }
+    if (stream.match(/^\$(?:true|false|null)\b/i)) return "atom";
+    if (stream.match(/^\$(?:[A-Za-z_][A-Za-z0-9_:]*|\{[^}]+\}|_)/)) {
+      return "variableName";
+    }
+    if (stream.match(/^-(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|in|notin|and|or|not|replace|split|join)\b/i)) {
+      return "operator";
+    }
+    if (stream.match(/^-?\d+(?:\.\d+)?\b/)) return "number";
+    if (stream.match(/^[A-Za-z_][A-Za-z0-9_-]*/)) {
+      const word = stream.current();
+      if (PS_KEYWORDS.has(word.toLowerCase())) return "keyword";
+      if (/^[A-Z][a-z]+-[A-Za-z0-9]+$/.test(word)) return "function";
+      return null;
+    }
+    if (stream.match(/^[|&;=<>!+\-*/%()[\]{}]/)) return "operator";
+    stream.next();
+    return null;
+  },
+});
 
 function getLanguageExtension(lang: LanguageId): Extension {
   switch (lang) {
@@ -101,6 +214,12 @@ function getLanguageExtension(lang: LanguageId): Extension {
       return sql();
     case "xml":
       return xml();
+    case "yaml":
+      return yamlLang;
+    case "shell":
+      return shellLang;
+    case "powershell":
+      return powershellLang;
     default:
       return [];
   }
@@ -149,6 +268,7 @@ export class NagiCodeEditor {
   private view: EditorView;
   private states = new Map<string, EditorState>();
   private currentTabId: string;
+  private currentLanguage: LanguageId;
   private languageComp = new Compartment();
   private wrapComp = new Compartment();
   private invisibleComp = new Compartment();
@@ -170,6 +290,7 @@ export class NagiCodeEditor {
     initialBookmarks: number[] = []
   ) {
     this.currentTabId = initialTabId;
+    this.currentLanguage = language;
     const state = this.createEditorState(initialDoc, language, lineEnding, settings);
 
     this.view = new EditorView({
@@ -211,8 +332,12 @@ export class NagiCodeEditor {
         bookmarkExtension((lineNum) => this.callbacks.onToggleBookmark?.(lineNum)),
         lineNumbers(),
         foldGutter({
-          openText: "▾",
-          closedText: "▸",
+          markerDOM(open) {
+            const span = document.createElement("span");
+            span.className = "yz-fold-marker";
+            span.innerHTML = open ? icons.chevronDown(12) : icons.chevronRight(12);
+            return span;
+          },
         }),
         highlightSpecialChars(),
         history(),
@@ -226,6 +351,7 @@ export class NagiCodeEditor {
         crosshairCursor(),
         highlightSelectionMatches(),
         searchHighlightExtension(),
+        createSnippetExtension(() => this.currentLanguage),
         syntaxHighlighting(nagiHighlightStyle),
         this.activeLineComp.of(
           settings.highlightActiveLine ? [highlightActiveLine(), highlightActiveLineGutter()] : []
@@ -245,6 +371,7 @@ export class NagiCodeEditor {
         ),
         keymap.of([
           { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
+          ...completionKeymap,
           ...closeBracketsKeymap,
           ...defaultKeymap,
           ...historyKeymap,
@@ -318,6 +445,7 @@ export class NagiCodeEditor {
       this.states.set(this.currentTabId, this.view.state);
     }
     this.currentTabId = tabId;
+    this.currentLanguage = language;
 
     let targetState = this.states.get(tabId);
     const needsRebuild = !targetState || targetState.doc.toString() !== content;
@@ -347,6 +475,7 @@ export class NagiCodeEditor {
 
   /** Undo 可能な通常トランザクションでドキュメント全体を置換（JSON整形・ブックマーク行削除用） */
   replaceWholeDocument(newContent: string, language?: LanguageId): void {
+    if (language) this.currentLanguage = language;
     const effects = language ? [this.languageComp.reconfigure(getLanguageExtension(language))] : undefined;
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: newContent },
@@ -367,6 +496,7 @@ export class NagiCodeEditor {
     bookmarks: number[] = [],
     preserveScroll = false
   ): void {
+    this.currentLanguage = language;
     const prevScroll = preserveScroll ? this.view.scrollDOM.scrollTop : 0;
     const fresh = this.createEditorState(content, language, lineEnding, settings);
     this.suppressChange = true;
@@ -549,6 +679,7 @@ export class NagiCodeEditor {
   }
 
   applySettings(settings: EditorSettings, language: LanguageId, lineEnding: LineEnding): void {
+    this.currentLanguage = language;
     this.view.dispatch({
       effects: [
         this.languageComp.reconfigure(getLanguageExtension(language)),

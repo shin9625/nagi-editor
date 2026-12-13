@@ -202,6 +202,55 @@ impl MappedBuffer {
         }
         lines
     }
+
+    /// 増分 Tail 用：追記されたバイト領域だけをスキャンして既存のスパース行索引を拡張する
+    pub fn apply_appended_mmap(&mut self, new_mmap: Mmap, prev_len: usize) {
+        let data = &new_mmap[..];
+        let new_len = data.len();
+        if new_len > prev_len {
+            let mut line_no = self.total_lines.saturating_sub(1);
+            if self.is_utf16_le || self.is_utf16_be {
+                let mut pos = prev_len.max(self.bom_offset);
+                if (pos - self.bom_offset) % 2 != 0 {
+                    pos = pos.saturating_sub(1);
+                }
+                let target_lo = if self.is_cr_only { b'\r' } else { b'\n' };
+                while pos + 1 < new_len {
+                    let is_nl = if self.is_utf16_le {
+                        data[pos + 1] == 0 && data[pos] == target_lo
+                    } else {
+                        data[pos] == 0 && data[pos + 1] == target_lo
+                    };
+                    if is_nl {
+                        line_no += 1;
+                        if line_no % SPARSE_STRIDE == 0 {
+                            self.line_index.push((pos + 2) as u64);
+                        }
+                    }
+                    pos += 2;
+                }
+            } else {
+                let target = if self.is_cr_only { b'\r' } else { b'\n' };
+                let start = prev_len.max(self.bom_offset);
+                for (rel_idx, &b) in data[start..].iter().enumerate() {
+                    if b == target {
+                        line_no += 1;
+                        if line_no % SPARSE_STRIDE == 0 {
+                            self.line_index.push((start + rel_idx + 1) as u64);
+                        }
+                    }
+                }
+            }
+            self.total_lines = line_no + 1;
+        }
+        let payload_len = new_len.saturating_sub(self.bom_offset);
+        self.total_chars_est = if self.is_utf16_le || self.is_utf16_be {
+            payload_len / 2
+        } else {
+            payload_len
+        };
+        self.mmap = new_mmap;
+    }
 }
 
 pub enum BufferStorage {
@@ -271,6 +320,19 @@ pub struct BufferStats {
     pub encoding: TextEncoding,
     pub line_ending: LineEnding,
     pub is_large_file: bool,
+}
+
+/// 増分 Tail モードのポーリング結果
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TailUpdateResult {
+    pub updated: bool,
+    pub rotated: bool,
+    pub total_lines: usize,
+    pub total_chars: usize,
+    pub size_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub appended_text: Option<String>,
 }
 
 pub struct BufferManager {
@@ -857,6 +919,113 @@ impl BufferManager {
             }
         }
     }
+
+    /// 増分 Tail モード：ファイルサイズ変化を検知し、巨大ファイル時は追記分のみ O(増分) スキャン
+    pub fn poll_tail_update(&self, buffer_id: &str) -> Result<TailUpdateResult, String> {
+        let mut guard = self
+            .buffers
+            .lock()
+            .map_err(|_| "バッファロックの取得に失敗しました".to_string())?;
+        let buf = guard
+            .get_mut(buffer_id)
+            .ok_or_else(|| format!("バッファが見つかりません: {buffer_id}"))?;
+
+        let path = buf
+            .path
+            .as_ref()
+            .ok_or_else(|| "このタブはまだファイルに保存されていません".to_string())?
+            .clone();
+
+        let meta = fs::metadata(&path)
+            .map_err(|e| format!("ファイル情報の取得に失敗しました: {e}"))?;
+        let new_len = meta.len();
+        let old_len = buf.original_size_bytes;
+
+        if new_len == old_len {
+            let (total_lines, total_chars) = match &buf.storage {
+                BufferStorage::Rope(rope) => (rope.len_lines(), rope.len_chars()),
+                BufferStorage::Mapped(mapped) => (mapped.total_lines, mapped.total_chars_est),
+            };
+            return Ok(TailUpdateResult {
+                updated: false,
+                rotated: false,
+                total_lines,
+                total_chars,
+                size_bytes: new_len,
+                appended_text: None,
+            });
+        }
+
+        let encoding = buf.encoding;
+        let line_ending = buf.line_ending;
+
+        match &mut buf.storage {
+            BufferStorage::Mapped(mapped) => {
+                let file = File::open(&path)
+                    .map_err(|e| format!("ファイルを開けませんでした: {e}"))?;
+                let new_mmap = unsafe {
+                    Mmap::map(&file)
+                        .map_err(|e| format!("メモリマップの作成に失敗しました: {e}"))?
+                };
+                let actual_len = new_mmap.len() as u64;
+                if actual_len > old_len {
+                    mapped.apply_appended_mmap(new_mmap, old_len as usize);
+                    buf.original_size_bytes = actual_len;
+                    Ok(TailUpdateResult {
+                        updated: true,
+                        rotated: false,
+                        total_lines: mapped.total_lines,
+                        total_chars: mapped.total_chars_est,
+                        size_bytes: actual_len,
+                        appended_text: None,
+                    })
+                } else {
+                    let rebuilt = MappedBuffer::from_mmap(new_mmap, encoding, line_ending);
+                    let total_lines = rebuilt.total_lines;
+                    let total_chars = rebuilt.total_chars_est;
+                    *mapped = rebuilt;
+                    buf.original_size_bytes = actual_len;
+                    Ok(TailUpdateResult {
+                        updated: true,
+                        rotated: true,
+                        total_lines,
+                        total_chars,
+                        size_bytes: actual_len,
+                        appended_text: None,
+                    })
+                }
+            }
+            BufferStorage::Rope(rope) => {
+                if new_len > LARGE_FILE_THRESHOLD_BYTES {
+                    buf.original_size_bytes = new_len;
+                    return Ok(TailUpdateResult {
+                        updated: true,
+                        rotated: true,
+                        total_lines: rope.len_lines(),
+                        total_chars: rope.len_chars(),
+                        size_bytes: new_len,
+                        appended_text: None,
+                    });
+                }
+                let raw = fs::read(&path)
+                    .map_err(|e| format!("ファイルの読み込みに失敗しました: {e}"))?;
+                let (decoded, had_errors) = decode_bytes(&raw, encoding);
+                let internal = to_internal_lf(&decoded);
+                *rope = Rope::from_str(&internal);
+                buf.original_size_bytes = raw.len() as u64;
+                buf.had_decode_errors = had_errors;
+                let rotated = (raw.len() as u64) < old_len;
+                Ok(TailUpdateResult {
+                    updated: true,
+                    rotated,
+                    total_lines: rope.len_lines(),
+                    total_chars: rope.len_chars(),
+                    size_bytes: buf.original_size_bytes,
+                    appended_text: Some(internal),
+                })
+            }
+        }
+    }
 }
 
 fn truncate_preview(line: &str) -> String {
@@ -1339,6 +1508,68 @@ mod tests {
         assert_eq!(leftovers, vec!["notes.txt".to_string()]);
 
         mgr.close_buffer(&buf_id).unwrap();
+        let _ = fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn mapped_buffer_incremental_tail_append_and_rotation() {
+        let test_dir =
+            std::env::temp_dir().join(format!("nagi_tail_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&test_dir);
+        fs::create_dir_all(&test_dir).unwrap();
+        let path = test_dir.join("server.log");
+        let path_str = path.to_string_lossy().into_owned();
+
+        // 2MB 超の初期ログ（1025行以上にしてスパース索引チェックポイントが作られるようにする）
+        let mut initial = String::with_capacity(2_200_000);
+        let pad = "X".repeat(1500);
+        for i in 0..1500 {
+            initial.push_str(&format!("log-{i:04}: {pad}\n"));
+        }
+        fs::write(&path, initial.as_bytes()).unwrap();
+
+        let mgr = BufferManager::default();
+        let opened = mgr.open_file(&path_str, Some(TextEncoding::Utf8)).unwrap();
+        assert!(opened.is_large_file);
+        assert_eq!(opened.total_lines, 1501);
+
+        // 変化なし時は updated: false
+        let no_change = mgr.poll_tail_update(&opened.buffer_id).unwrap();
+        assert!(!no_change.updated);
+        assert!(!no_change.rotated);
+
+        // 末尾へ 600 行追記（SPARSE_STRIDE=1024 の2つ目のチェックポイント 2048 行目を跨ぐ）
+        {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+            for i in 1500..2100 {
+                writeln!(f, "log-{i:04}: appended_payload").unwrap();
+            }
+        }
+
+        let appended = mgr.poll_tail_update(&opened.buffer_id).unwrap();
+        assert!(appended.updated);
+        assert!(!appended.rotated);
+        assert_eq!(appended.total_lines, 2101);
+
+        // 既存行も新規追記行も正確に読めること
+        let check_old = mgr.get_lines(&opened.buffer_id, 1024, 1).unwrap();
+        assert!(check_old[0].starts_with("log-1024:"));
+        let check_new = mgr.get_lines(&opened.buffer_id, 2099, 1).unwrap();
+        assert_eq!(check_new[0], "log-2099: appended_payload");
+
+        // ファイルサイズ縮小（ローテーション：Windows では mmap 中の truncate が不可のためリネーム＋新規作成を模擬）
+        let rotated_archive = test_dir.join("server.log.1");
+        fs::rename(&path, &rotated_archive).unwrap();
+        fs::write(&path, "rotated-line-0\nrotated-line-1\n").unwrap();
+        let rotated = mgr.poll_tail_update(&opened.buffer_id).unwrap();
+        assert!(rotated.updated);
+        assert!(rotated.rotated);
+        assert_eq!(rotated.total_lines, 3);
+        let check_rot = mgr.get_lines(&opened.buffer_id, 0, 2).unwrap();
+        assert_eq!(check_rot, vec!["rotated-line-0", "rotated-line-1"]);
+
+        mgr.close_buffer(&opened.buffer_id).unwrap();
         let _ = fs::remove_dir_all(&test_dir);
     }
 }

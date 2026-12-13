@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { renderMarkdownHtml, validateAndFormatJson } from "./markdownPreview";
+import {
+  buildStandaloneMarkdownHtml,
+  renderMarkdownHtml,
+  validateAndFormatJson,
+} from "./markdownPreview";
 
 describe("markdownPreview", () => {
   it("見出し記号とスペースのみの入力（# や ## ）で無限ループせず正常終了する", () => {
@@ -69,5 +73,14 @@ describe("markdownPreview", () => {
     const bad = validateAndFormatJson('{\n  "a": \n}');
     expect(bad.ok).toBe(false);
     expect(bad.errorMessage).toBeTruthy();
+  });
+
+  it("buildStandaloneMarkdownHtml が単一 HTML を生成しタイトルの XSS をエスケープする", () => {
+    const html = buildStandaloneMarkdownHtml('<script>x</script>設計書', "# 見出し\n\n本文です。");
+    expect(html).toContain("<!DOCTYPE html>");
+    expect(html).toContain("<title>&lt;script&gt;x&lt;/script&gt;設計書</title>");
+    expect(html).toContain("<h1>見出し</h1>");
+    expect(html).toContain("<p>本文です。</p>");
+    expect(html).toContain("@media print");
   });
 });

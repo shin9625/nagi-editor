@@ -177,6 +177,100 @@ export function renderMarkdownHtml(md: string): string {
   return out.join("\n");
 }
 
+/**
+ * 印刷・共有用の単一スタンドアロン HTML ドキュメントを生成する（タイトル・本文ともに XSS 安全）
+ */
+export function buildStandaloneMarkdownHtml(title: string, md: string): string {
+  const safeTitle = esc(title || "Document");
+  const bodyHtml = renderMarkdownHtml(md);
+  return `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 36px 24px 64px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.78;
+      color: #1f2328;
+      background: #ffffff;
+    }
+    main {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+    h1, h2, h3, h4 {
+      font-weight: 650;
+      line-height: 1.3;
+      margin: 1.4em 0 0.55em;
+    }
+    h1 { font-size: 1.85em; border-bottom: 1px solid #d8dee4; padding-bottom: 0.3em; }
+    h2 { font-size: 1.4em; border-bottom: 1px solid #eaeef2; padding-bottom: 0.25em; }
+    p { margin: 0.8em 0; }
+    ul, ol { margin: 0.8em 0 0.8em 1.5em; }
+    li { margin: 0.3em 0; }
+    li.yz-md-task { list-style: none; margin-left: -1.1em; }
+    code {
+      font-family: "Cascadia Code", "BIZ UDGothic", Consolas, monospace;
+      font-size: 0.88em;
+      padding: 0.15em 0.4em;
+      border-radius: 5px;
+      background: #f3f4f6;
+      border: 1px solid #e5e7eb;
+    }
+    pre.yz-md-pre {
+      margin: 1em 0;
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: #f6f8fa;
+      border: 1px solid #d8dee4;
+      overflow-x: auto;
+    }
+    pre.yz-md-pre code { padding: 0; border: none; background: transparent; }
+    blockquote {
+      margin: 1em 0;
+      padding: 8px 14px;
+      border-left: 3px solid #3b6ea5;
+      background: #f3f7fb;
+      color: #4b5563;
+      border-radius: 0 6px 6px 0;
+    }
+    hr { border: none; border-top: 1px solid #d8dee4; margin: 1.5em 0; }
+    a { color: #0969da; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .yz-md-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1em 0;
+      font-size: 0.92em;
+    }
+    .yz-md-table th, .yz-md-table td {
+      border: 1px solid #d8dee4;
+      padding: 7px 11px;
+      text-align: left;
+    }
+    .yz-md-table th { background: #f6f8fa; font-weight: 600; }
+    @media print {
+      body { padding: 0; color: #000; background: #fff; }
+      main { max-width: none; }
+      pre.yz-md-pre, blockquote { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+${bodyHtml}
+  </main>
+</body>
+</html>`;
+}
+
 export interface JsonCheckResult {
   ok: boolean;
   formatted?: string;

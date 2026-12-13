@@ -11,11 +11,14 @@ const KEYMAP_STORAGE_KEY = "nagi_keybindings_v1";
 
 export const STANDARD_PRESET: KeybindingEntry[] = [
   { command: "openCommandPalette", label: "コマンドパレット", labelEn: "Command Palette", shortcut: "Ctrl+Shift+P" },
+  { command: "quickOpen", label: "クイックオープン", labelEn: "Quick Open", shortcut: "Ctrl+P" },
   { command: "newTab", label: "新規ファイル", labelEn: "New File", shortcut: "Ctrl+N" },
   { command: "openFile", label: "ファイルを開く", labelEn: "Open File", shortcut: "Ctrl+O" },
   { command: "saveFile", label: "保存", labelEn: "Save File", shortcut: "Ctrl+S" },
   { command: "saveAs", label: "名前を付けて保存", labelEn: "Save As", shortcut: "Ctrl+Shift+S" },
   { command: "closeTab", label: "タブを閉じる", labelEn: "Close Tab", shortcut: "Ctrl+W" },
+  { command: "reopenClosedTab", label: "閉じたタブを復元", labelEn: "Reopen Closed Tab", shortcut: "Alt+Shift+T" },
+  { command: "openSettings", label: "統合設定", labelEn: "Settings", shortcut: "Ctrl+," },
   { command: "toggleFind", label: "ファイル内検索", labelEn: "Find in File", shortcut: "Ctrl+F" },
   { command: "toggleReplace", label: "ファイル内置換", labelEn: "Find & Replace", shortcut: "Ctrl+R" },
   { command: "openGrep", label: "並列 Grep パネル", labelEn: "Parallel Grep Panel", shortcut: "Ctrl+Shift+F" },
@@ -33,11 +36,14 @@ export const STANDARD_PRESET: KeybindingEntry[] = [
 /** クラシック Windows テキストエディタ風のショートカットプリセット */
 export const CLASSIC_PRESET: KeybindingEntry[] = [
   { command: "openCommandPalette", label: "コマンドパレット", labelEn: "Command Palette", shortcut: "Ctrl+Shift+P" },
+  { command: "quickOpen", label: "クイックオープン", labelEn: "Quick Open", shortcut: "Ctrl+P" },
   { command: "newTab", label: "新規ファイル", labelEn: "New File", shortcut: "Ctrl+N" },
   { command: "openFile", label: "ファイルを開く", labelEn: "Open File", shortcut: "Ctrl+O" },
   { command: "saveFile", label: "保存", labelEn: "Save File", shortcut: "Ctrl+S" },
   { command: "saveAs", label: "名前を付けて保存", labelEn: "Save As", shortcut: "Ctrl+Shift+S" },
   { command: "closeTab", label: "タブを閉じる", labelEn: "Close Tab", shortcut: "Ctrl+W" },
+  { command: "reopenClosedTab", label: "閉じたタブを復元", labelEn: "Reopen Closed Tab", shortcut: "Alt+Shift+T" },
+  { command: "openSettings", label: "統合設定", labelEn: "Settings", shortcut: "Ctrl+," },
   { command: "toggleFind", label: "ファイル内検索", labelEn: "Find in File", shortcut: "Ctrl+F" },
   { command: "toggleReplace", label: "ファイル内置換", labelEn: "Find & Replace", shortcut: "Ctrl+R" },
   { command: "openGrep", label: "並列 Grep (クラシック)", labelEn: "Parallel Grep (Classic)", shortcut: "Ctrl+G" },

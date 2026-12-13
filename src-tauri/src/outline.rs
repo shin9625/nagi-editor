@@ -23,6 +23,9 @@ pub fn parse_outline(text: &str, language: &str) -> Vec<OutlineItem> {
         "css" | "scss" => parse_css(text),
         "html" | "xml" => parse_html(text),
         "sql" => parse_sql(text),
+        "yaml" | "yml" => parse_yaml(text),
+        "shell" | "sh" | "bash" | "zsh" => parse_shell(text),
+        "powershell" | "ps1" | "psm1" | "psd1" => parse_powershell(text),
         _ => parse_generic(text),
     }
 }
@@ -255,6 +258,121 @@ fn parse_sql(text: &str) -> Vec<OutlineItem> {
     items
 }
 
+fn parse_yaml(text: &str) -> Vec<OutlineItem> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r#"^([ ]*)(?:-\s+)?["']?([A-Za-z0-9_.\-/]+)["']?\s*:(?:\s|$)"#).unwrap()
+    });
+    let mut items = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed == "---" || trimmed == "..." {
+            continue;
+        }
+        if let Some(caps) = re.captures(line) {
+            let indent = caps[1].len();
+            let key = &caps[2];
+            // 値が直後に続くスカラでもトップレベル（indent == 0）またはネストキー（階層4以下）は抽出
+            let level = ((indent / 2) + 1).clamp(1, 5);
+            if level <= 3 {
+                items.push(OutlineItem {
+                    kind: "key".into(),
+                    label: key.to_string(),
+                    line: idx + 1,
+                    level,
+                });
+            }
+        }
+    }
+    items
+}
+
+fn parse_shell(text: &str) -> Vec<OutlineItem> {
+    static RE_FN: OnceLock<Regex> = OnceLock::new();
+    static RE_SEC: OnceLock<Regex> = OnceLock::new();
+    let re_fn = RE_FN.get_or_init(|| {
+        Regex::new(r"^\s*(?:function\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*\(\s*\))?|([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\))\s*\{?").unwrap()
+    });
+    let re_sec = RE_SEC.get_or_init(|| {
+        Regex::new(r"^\s*#(?:#+\s*(.+)|[=\-]{3,}\s*(.+?)\s*[=\-]*)$").unwrap()
+    });
+
+    let mut items = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        if let Some(caps) = re_fn.captures(line) {
+            let name = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .map(|m| m.as_str())
+                .unwrap_or("");
+            if !name.is_empty() {
+                items.push(OutlineItem {
+                    kind: "function".into(),
+                    label: format!("fn {name}"),
+                    line: idx + 1,
+                    level: 1,
+                });
+            }
+        } else if let Some(caps) = re_sec.captures(line) {
+            let title = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .map(|m| m.as_str().trim())
+                .unwrap_or("");
+            if !title.is_empty() {
+                items.push(OutlineItem {
+                    kind: "section".into(),
+                    label: title.to_string(),
+                    line: idx + 1,
+                    level: 1,
+                });
+            }
+        }
+    }
+    items
+}
+
+fn parse_powershell(text: &str) -> Vec<OutlineItem> {
+    static RE_DECL: OnceLock<Regex> = OnceLock::new();
+    static RE_REGION: OnceLock<Regex> = OnceLock::new();
+    let re_decl = RE_DECL.get_or_init(|| {
+        Regex::new(r"(?i)^\s*(function|filter|class|enum)\s+([A-Za-z_][A-Za-z0-9_\-:]*)").unwrap()
+    });
+    let re_region = RE_REGION.get_or_init(|| {
+        Regex::new(r"(?i)^\s*#\s*region\s+(.+)$").unwrap()
+    });
+
+    let mut items = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        if let Some(caps) = re_decl.captures(line) {
+            let kw = caps[1].to_ascii_lowercase();
+            let name = &caps[2];
+            let kind = match kw.as_str() {
+                "class" => "class",
+                "enum" => "struct",
+                _ => "function",
+            };
+            items.push(OutlineItem {
+                kind: kind.into(),
+                label: format!("{kw} {name}"),
+                line: idx + 1,
+                level: 1,
+            });
+        } else if let Some(caps) = re_region.captures(line) {
+            let title = caps[1].trim();
+            if !title.is_empty() {
+                items.push(OutlineItem {
+                    kind: "section".into(),
+                    label: title.to_string(),
+                    line: idx + 1,
+                    level: 1,
+                });
+            }
+        }
+    }
+    items
+}
+
 fn parse_generic(text: &str) -> Vec<OutlineItem> {
     let mut items = Vec::new();
     for (idx, line) in text.lines().enumerate() {
@@ -297,5 +415,36 @@ mod tests {
         let sql_items = parse_outline(sql, "sql");
         assert_eq!(sql_items.len(), 1);
         assert!(sql_items[0].label.contains("users"));
+    }
+
+    #[test]
+    fn outline_extracts_yaml_shell_and_powershell() {
+        let yaml = "server:\n  port: 8080\n  tls:\n    enabled: true\n";
+        let yaml_items = parse_outline(yaml, "yaml");
+        assert_eq!(yaml_items.len(), 4);
+        assert_eq!(yaml_items[0].label, "server");
+        assert_eq!(yaml_items[0].level, 1);
+        assert_eq!(yaml_items[1].label, "port");
+        assert_eq!(yaml_items[1].level, 2);
+        assert_eq!(yaml_items[3].label, "enabled");
+        assert_eq!(yaml_items[3].level, 3);
+
+        let sh = "## Build Section\nbuild_app() {\n  echo ok\n}\nfunction deploy {\n  echo deploy\n}\n";
+        let sh_items = parse_outline(sh, "shell");
+        assert_eq!(sh_items.len(), 3);
+        assert_eq!(sh_items[0].kind, "section");
+        assert_eq!(sh_items[0].label, "Build Section");
+        assert_eq!(sh_items[1].label, "fn build_app");
+        assert_eq!(sh_items[2].label, "fn deploy");
+
+        let ps = "#region Setup\nFunction Invoke-Build {\n}\nclass ConfigManager {\n}\n";
+        let ps_items = parse_outline(ps, "powershell");
+        assert_eq!(ps_items.len(), 3);
+        assert_eq!(ps_items[0].kind, "section");
+        assert_eq!(ps_items[0].label, "Setup");
+        assert_eq!(ps_items[1].kind, "function");
+        assert_eq!(ps_items[1].label, "function Invoke-Build");
+        assert_eq!(ps_items[2].kind, "class");
+        assert_eq!(ps_items[2].label, "class ConfigManager");
     }
 }
